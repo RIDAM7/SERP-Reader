@@ -10,10 +10,10 @@
  * `present: true` with partial text, never a guess at the rest.
  */
 import type { AIOverview, CitedSource } from '../types/serp';
-import { AI_OVERVIEW } from './selectors';
+import { AI_CHROME, AI_OVERVIEW } from './selectors';
 import {
   canonicalKey, cleanLabel, closestAny, domainFromMarkup, domainFromSourceRecord, domainOf, firstGroup, hiddenInMarkup,
-  isGoogleInternal, pick, pickAll, resolveHref, text, textFrom,
+  isGoogleInternal, pick, pickAll, resolveHref, text, textFrom, textWithout,
 } from './utils';
 
 /** A bare domain used as a citation chip: `forbes.com`, `seobility.net`. */
@@ -356,7 +356,8 @@ export function parseAIOverview(doc: Document, pageUrl: string): AIOverview {
   if (!container) return writing ? { present: false, status: 'writing', sources: [] } : { present: false, sources: [] };
 
   const heading = textFrom(container, AI_OVERVIEW.heading) || undefined;
-  const body = text(container);
+  // Google's controls (copy, share, feedback, the follow-up box) are not the overview's words.
+  const body = textWithout(container, AI_CHROME);
 
   /*
    * `present` must mean an overview rendered, not that a container existed.

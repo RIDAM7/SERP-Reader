@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.0';
+export const PARSER_VERSION = '1.5.1';
 
 /**
  * Where to scan. First match wins.
@@ -208,6 +208,51 @@ export const AI_OVERVIEW = {
    */
   showAll: ['div.lDiRL [role="button"][aria-expanded]', '[role="button"][aria-expanded][aria-label^="Show all" i]'],
 };
+
+/*
+ * Google's controls inside an overview or an AI Mode answer, read as its text
+ * until 1.5.1: never part of it. Measured on the 2026-12-17 and 2026-12-20
+ * captures, where they ran on after the answer:
+ *
+ *   data-xid Gd7Hsc, after its      the bar under each answer: "Copied to
+ *   first row                       clipboard", Copy, Share, Good response, Bad
+ *                                   response, More, "About this response",
+ *                                   "About your location", "+9", and the
+ *                                   feedback form under it ("Saved time …
+ *                                   Submit … legal removal request")
+ *   data-xid aim-bootstrapper-root  the follow-up box: "Shared 0 files", "Add
+ *                                   files, tools, and select a model",
+ *                                   Microphone, Send, "Ask about"
+ *   data-xid a2jnbe                 its "Shared 0 files" header, which some
+ *                                   overviews draw outside the box
+ *   the buttons and dialog          the overview's "Show all"/"Show less",
+ *                                   "Show more" with its hidden "Loading..."
+ *                                   beside it in the one wrapper, and "My Ad
+ *                                   Center"
+ *
+ * The bar's first row is kept: it is Google's disclaimer when there is one,
+ * "AI can make mistakes, so double-check responses" on 16 of the overviews and
+ * "This is for informational purposes only. For medical advice …" on the 15
+ * medical ones, and empty otherwise. The answer itself is a sibling of the bar
+ * (data-xid VpUvz), and the source cards are outside all of these, so neither
+ * loses a word. Status lines and
+ * the feedback region by role are there for when the data-xid names change.
+ * These come out of a copy, for reading only: openAllSources still finds
+ * "Show all" on the page.
+ */
+export const AI_CHROME = [
+  '[data-xid="Gd7Hsc"] > div > :not(:first-child)',
+  '[data-xid="aim-bootstrapper-root"]',
+  '[data-xid="a2jnbe"]',
+  '[role="status"]',
+  '[role="alert"]',
+  '[role="region"][aria-label="Feedback"]',
+  '[role="button"][aria-label^="Show all" i]',
+  '[role="button"][aria-label^="Show less" i]',
+  '[role="button"][aria-label^="Show more" i]',
+  ':has(> [role="button"][aria-label="Show more AI Overview" i])',
+  '[role="dialog"][aria-label="My Ad Center"]',
+];
 
 export const FEATURED_SNIPPET = [
   'div.xpdopen',

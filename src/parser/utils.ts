@@ -91,8 +91,38 @@ export function hiddenInMarkup(el: Element, within?: Element): boolean {
   return false;
 }
 
+/** Every element inside `el` matching any of `selectors`; a bad selector is skipped. */
+function matchesIn(el: Element, selectors: string[]): Element[] {
+  const out: Element[] = [];
+  for (const sel of selectors) {
+    try {
+      out.push(...Array.from(el.querySelectorAll(sel)));
+    } catch {
+      /* ignore */
+    }
+  }
+  return out;
+}
+
 /**
- * text(), less what the markup hides inside the element.
+ * text(), less the elements inside `el` matching `without`: Google's controls
+ * in an answer (AI_CHROME), for one.
+ */
+export function textWithout(el: Element | null | undefined, without: string[]): string {
+  if (!el) return '';
+  try {
+    if (!matchesIn(el, without).length) return text(el);
+    const clone = el.cloneNode(true) as Element;
+    for (const n of matchesIn(clone, without)) n.remove();
+    return text(clone);
+  } catch {
+    return text(el);
+  }
+}
+
+/**
+ * text(), less what the markup hides inside the element, and less anything
+ * matching `without`.
  *
  * For an answer region, whose loading skeleton carries Google's hidden "An AI
  * Overview is not available for this search" lines from 2026-12-20: text()
@@ -100,14 +130,14 @@ export function hiddenInMarkup(el: Element, within?: Element): boolean {
  * descendants are judged, not the element's own ancestors, so an answer Google
  * ships rendered inside a collapsed question still reads.
  */
-export function visibleText(el: Element | null | undefined): string {
+export function visibleText(el: Element | null | undefined, without: string[] = []): string {
   if (!el) return '';
   try {
     const hides = Array.from(el.querySelectorAll('[style], [hidden]')).some(hiddenByOwnMarkup);
-    if (!hides) return text(el);
+    if (!hides) return textWithout(el, without);
     const clone = el.cloneNode(true) as Element;
     for (const n of Array.from(clone.querySelectorAll('[style], [hidden]'))) if (hiddenByOwnMarkup(n)) n.remove();
-    return text(clone);
+    return textWithout(clone, without);
   } catch {
     return text(el);
   }

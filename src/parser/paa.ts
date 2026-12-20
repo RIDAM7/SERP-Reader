@@ -16,7 +16,7 @@
  */
 import type { PAAAnswerStatus, PAAItem } from '../types/serp';
 import { AIO_PLACEHOLDER, cardSources, writingShown } from './aiOverview';
-import { PAA } from './selectors';
+import { AI_CHROME, PAA } from './selectors';
 import {
   cleanUrl, closestAny, domainOf, hiddenInMarkup, isGoogleInternal, pick, pickAll, text, textFrom, visibleText,
 } from './utils';
@@ -112,7 +112,8 @@ const onlyPlaceholder = (t: string): boolean => !t.replace(AIO_PLACEHOLDER, '').
  */
 function answerText(region: Element): string {
   for (const el of pickAll(region, PAA.answer)) {
-    const t = visibleText(el);
+    // An AI Mode answer carries Google's bar (copy, share, good/bad response) under it: not the answer.
+    const t = visibleText(el, AI_CHROME);
     if (t && !onlyPlaceholder(t)) return t;
   }
   return '';

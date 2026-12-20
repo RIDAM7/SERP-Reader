@@ -147,7 +147,7 @@ test('12-20: a region holding only Google\'s skeleton has no answer, and its pla
     assert.equal(p.answerStatus, 'not loaded');
     assert.equal(p.sourceUrl, undefined);
   }
-  assert.equal(diagnostics.parserVersion, '1.5.0');
+  assert.equal(diagnostics.parserVersion, '1.5.1');
 });
 
 test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {
@@ -220,6 +220,51 @@ test('12-20: an answer Google refuses is unavailable, one that never comes is no
   for (const p of paa) {
     assert.equal(p.answer, undefined, 'Google\'s placeholder stored as an answer');
     assert.equal(p.expanded, false);
+  }
+});
+
+test('12-20: Google\'s controls under the overview are not its text, its disclaimer is, and the page keeps both', () => {
+  const doc = load();
+  const { aiOverview } = read(doc);
+  assert.match(aiOverview.text, /AI Mode replied:llms\.txt is a proposed Markdown file/);
+  for (const ui of ['Copied to clipboard', 'Good response', 'About this response', 'Show all', 'Show less', 'Show more', 'My Ad Center', 'Add files, tools', 'Microphone', 'Ask about']) {
+    assert.ok(!aiOverview.text.includes(ui), `the overview's text carries Google's "${ui}"`);
+  }
+  assert.equal(aiOverview.status, 'rendered');
+  assert.equal(aiOverview.sources.length, 3);
+  // Read from a copy: the page still has its bar, and its Show all to click.
+  assert.ok(doc.querySelector('[data-xid="Gd7Hsc"]'));
+  assert.ok(control(doc));
+
+  // The bar's first row holds Google's disclaimer when there is one (empty on this page), and it is read.
+  const noted = load();
+  noted.querySelector('[data-xid="Gd7Hsc"] > div > :first-child').textContent = 'AI can make mistakes, so double-check responses';
+  assert.ok(read(noted).aiOverview.text.includes('AI can make mistakes, so double-check responses'));
+});
+
+test('12-20: an answer\'s text stops where Google\'s bar under it starts', () => {
+  // Every answer of the 07:10 live capture carried the bar the overview has here: copy, share, good and bad response, more.
+  const answers = (withBar) => {
+    const doc = load();
+    const bar = doc.querySelector('[data-xid="Gd7Hsc"]').outerHTML;
+    for (const t of toggles(doc)) {
+      t.setAttribute('aria-expanded', 'true');
+      const region = regionOf(doc, t);
+      region.innerHTML = LOADED;
+      if (!withBar) continue;
+      region.querySelector('[data-xid="VpUvz"]').insertAdjacentHTML('afterend', bar);
+      assert.ok(region.querySelector('div[data-subtree="aimc"] [data-xid="Gd7Hsc"]'), 'the bar sits inside the answer, as Google draws it');
+    }
+    return read(doc).paa;
+  };
+  const plain = answers(false);
+  const barred = answers(true);
+  assert.equal(barred.length, QUESTIONS.length);
+  for (let i = 0; i < barred.length; i++) {
+    assert.ok(!barred[i].answer.includes('Good response'), `"${barred[i].question}" carries Google's bar`);
+    assert.equal(barred[i].answer, plain[i].answer);
+    assert.equal(barred[i].answerStatus, 'answered');
+    assert.equal(barred[i].sourceDomain, 'forbes.com');
   }
 });
 
