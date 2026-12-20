@@ -77,7 +77,7 @@ test('an answer and its source are read from the region the toggle names, not fr
 
   const [first, ...rest] = paa;
   assert.equal(first.expanded, true);
-  assert.match(first.answer, /^AI Mode replied:No, GEO \(Generative Engine Optimization\) is not replacing SEO/);
+  assert.match(first.answer, /^No, GEO \(Generative Engine Optimization\) is not replacing SEO/);
   // An AI answer cites source cards; the first card is the source, a signed /goto with its domain read from the card.
   assert.equal(first.sourceDomain, 'forbes.com');
   assert.match(first.sourceUrl, /^https:\/\/www\.google\.com\/goto\?url=/);

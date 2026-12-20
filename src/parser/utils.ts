@@ -106,7 +106,7 @@ function matchesIn(el: Element, selectors: string[]): Element[] {
 
 /**
  * text(), less the elements inside `el` matching `without`: Google's controls
- * in an answer (AI_CHROME), for one.
+ * and labels in an answer (AI_NOT_TEXT), for one.
  */
 export function textWithout(el: Element | null | undefined, without: string[]): string {
   if (!el) return '';

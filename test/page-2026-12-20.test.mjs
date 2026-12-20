@@ -147,7 +147,7 @@ test('12-20: a region holding only Google\'s skeleton has no answer, and its pla
     assert.equal(p.answerStatus, 'not loaded');
     assert.equal(p.sourceUrl, undefined);
   }
-  assert.equal(diagnostics.parserVersion, '1.5.1');
+  assert.equal(diagnostics.parserVersion, '1.5.2');
 });
 
 test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {
@@ -183,7 +183,7 @@ test('12-20: each question is opened in turn, and the next only once its answer 
   for (const p of paa) {
     assert.equal(p.expanded, true);
     assert.equal(p.answerStatus, 'answered');
-    assert.match(p.answer, /^AI Mode replied:/);
+    assert.match(p.answer, /^No, GEO \(Generative Engine Optimization\) is not replacing SEO/);
     assert.equal(p.sourceDomain, 'forbes.com');
   }
 });
@@ -226,7 +226,7 @@ test('12-20: an answer Google refuses is unavailable, one that never comes is no
 test('12-20: Google\'s controls under the overview are not its text, its disclaimer is, and the page keeps both', () => {
   const doc = load();
   const { aiOverview } = read(doc);
-  assert.match(aiOverview.text, /AI Mode replied:llms\.txt is a proposed Markdown file/);
+  assert.match(aiOverview.text, /^AI Overview ?llms\.txt is a proposed Markdown file/);
   for (const ui of ['Copied to clipboard', 'Good response', 'About this response', 'Show all', 'Show less', 'Show more', 'My Ad Center', 'Add files, tools', 'Microphone', 'Ask about']) {
     assert.ok(!aiOverview.text.includes(ui), `the overview's text carries Google's "${ui}"`);
   }
@@ -266,6 +266,64 @@ test('12-20: an answer\'s text stops where Google\'s bar under it starts', () =>
     assert.equal(barred[i].answerStatus, 'answered');
     assert.equal(barred[i].sourceDomain, 'forbes.com');
   }
+});
+
+test('12-20: Google\'s labels around an answer are not its text, and the words it highlights are', () => {
+  // As on the live 12-20 page: the conversation's h1 and the asker's turn above the overview, "AI Mode replied:"
+  // over each answer (already in LOADED), and screen-reader marks around the words Google highlights.
+  const HEADER =
+    '<div jsname="wEmGkc" class="kRj4Sb"><h1 class="bNg8Rb">AI Mode Conversation</h1></div>' +
+    '<div jsname="DN6end" class="Tbs9td"><div class="L4dlbc"><div jsname="mftmNd" class="uXz5We">' +
+    '<span aria-level="2" role="heading"><span class="V8fWH">You said: llms txt</span>' +
+    '<span jsname="bBnnxd" aria-hidden="true">llms txt</span></span></div></div></div>';
+  const LEAD = 'GEO (Generative Engine Optimization)';
+  const marker = (s) => `<span class="iMqumd lrmywc" data-skip-highlighting=""> [Highlight ${s}] </span>`;
+  const open = (labelled) => {
+    const doc = load();
+    if (labelled) {
+      const label = [...doc.querySelectorAll('[role="heading"]')].find(
+        (el) => el.textContent.trim() === 'AI Overview' && !el.closest('div.cUnQKe'),
+      );
+      label.insertAdjacentHTML('beforebegin', HEADER);
+    }
+    for (const t of toggles(doc)) {
+      t.setAttribute('aria-expanded', 'true');
+      const region = regionOf(doc, t);
+      region.innerHTML = LOADED;
+      if (!labelled) continue;
+      const lead = [...region.querySelectorAll('strong')].find((s) => s.textContent === LEAD);
+      const mark = doc.createElement('mark');
+      lead.replaceWith(mark);
+      mark.innerHTML = marker('start') + marker('end');
+      mark.insertBefore(lead, mark.lastChild);
+    }
+    return doc;
+  };
+  const plain = read(open(false));
+  const doc = open(true);
+  const { aiOverview, paa } = read(doc);
+
+  assert.equal(aiOverview.text, plain.aiOverview.text);
+  assert.match(aiOverview.text, /^AI Overview ?llms\.txt is a proposed Markdown file/);
+  for (const l of ['AI Mode Conversation', 'You said', 'AI Mode replied']) {
+    assert.ok(!aiOverview.text.includes(l), `the overview's text carries Google's "${l}"`);
+  }
+  assert.equal(aiOverview.status, 'rendered');
+  assert.equal(aiOverview.sources.length, 3);
+  assert.equal(aiOverview.heading, 'AI Mode Conversation', 'the heading field still reads the h1');
+
+  assert.equal(paa.length, QUESTIONS.length);
+  for (let i = 0; i < paa.length; i++) {
+    assert.equal(paa[i].answer, plain.paa[i].answer, `"${paa[i].question}" reads differently with Google's labels`);
+    assert.match(paa[i].answer, /^No, GEO \(Generative Engine Optimization\) is not replacing SEO/);
+    assert.ok(!/Highlight|AI Mode repl/.test(paa[i].answer));
+    assert.equal(paa[i].answerStatus, 'answered');
+    assert.equal(paa[i].sourceDomain, 'forbes.com');
+  }
+  // Read from a copy: the page keeps every label.
+  assert.ok(doc.querySelector('[jsname="wEmGkc"] h1') && doc.querySelector('[jsname="DN6end"]'));
+  assert.equal(doc.querySelectorAll('h3[data-ignore-copy]').length, QUESTIONS.length + 1, 'one over the overview, one over each answer');
+  assert.equal(doc.querySelectorAll('mark > [data-skip-highlighting]').length, 2 * QUESTIONS.length);
 });
 
 test('12-20: answers drawn with the overview\'s own label do not turn a reply in the slot into an overview', () => {

@@ -10,7 +10,7 @@
  * `present: true` with partial text, never a guess at the rest.
  */
 import type { AIOverview, CitedSource } from '../types/serp';
-import { AI_CHROME, AI_OVERVIEW } from './selectors';
+import { AI_NOT_TEXT, AI_OVERVIEW } from './selectors';
 import {
   canonicalKey, cleanLabel, closestAny, domainFromMarkup, domainFromSourceRecord, domainOf, firstGroup, hiddenInMarkup,
   isGoogleInternal, pick, pickAll, resolveHref, text, textFrom, textWithout,
@@ -356,8 +356,8 @@ export function parseAIOverview(doc: Document, pageUrl: string): AIOverview {
   if (!container) return writing ? { present: false, status: 'writing', sources: [] } : { present: false, sources: [] };
 
   const heading = textFrom(container, AI_OVERVIEW.heading) || undefined;
-  // Google's controls (copy, share, feedback, the follow-up box) are not the overview's words.
-  const body = textWithout(container, AI_CHROME);
+  // Google's controls (copy, share, feedback, the follow-up box) and labels are not the overview's words.
+  const body = textWithout(container, AI_NOT_TEXT);
 
   /*
    * `present` must mean an overview rendered, not that a container existed.

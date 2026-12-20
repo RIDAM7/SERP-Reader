@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.1';
+export const PARSER_VERSION = '1.5.2';
 
 /**
  * Where to scan. First match wins.
@@ -253,6 +253,42 @@ export const AI_CHROME = [
   ':has(> [role="button"][aria-label="Show more AI Overview" i])',
   '[role="dialog"][aria-label="My Ad Center"]',
 ];
+
+/*
+ * Google's labels around an AI answer, for screen readers and the AI Mode
+ * conversation it is drawn in, read as its text until 1.5.2: never its words.
+ * Measured on 87 stored pages (the fixtures, 2026-12-17, 2026-12-20 and the
+ * two live 12-20 captures), each of these matched only the label beside it:
+ *
+ *   jsname wEmGkc                 the conversation's h1, "AI Mode Conversation"
+ *                                 (69 pages)
+ *   jsname DN6end                 the asker's turn: "You said: <query>" and
+ *                                 the query again (69 pages)
+ *   h3[data-ignore-copy]          "AI Mode replied:" before each answer, or
+ *                                 "AI Mode reply for <query>"; Google leaves
+ *                                 it out of copied text too. The 2026-10
+ *                                 fixtures draw the same h3 without the
+ *                                 attribute, first in the div under aimc;
+ *                                 no other h3 is in an AI answer on any page
+ *   mark > [data-skip-highlighting]
+ *                                 "[Highlight start]" and "[Highlight end]"
+ *                                 around the sentence Google highlights; the
+ *                                 sentence itself stays
+ *
+ * The "AI Overview" label stays, as it always has in overview text, and the
+ * heading field still reads the h1. aiModeMarker reads the h3 on the page,
+ * not this text, so an overview and a reply are told apart as before.
+ */
+export const AI_LABELS = [
+  '[jsname="wEmGkc"]',
+  '[jsname="DN6end"]',
+  'h3[data-ignore-copy]',
+  '[data-subtree="aimc"] > div > h3',
+  'mark > [data-skip-highlighting]',
+];
+
+/** What is in an AI answer but not its words: Google's controls and labels. */
+export const AI_NOT_TEXT = [...AI_CHROME, ...AI_LABELS];
 
 export const FEATURED_SNIPPET = [
   'div.xpdopen',
