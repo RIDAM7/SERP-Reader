@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.4.2';
+export const PARSER_VERSION = '1.5.0';
 
 /**
  * Where to scan. First match wins.
@@ -140,6 +140,15 @@ export const PAA = {
    * holds the search, not a question.
    */
   pair: ['div.related-question-pair', '[jsname="Cpkphb"]', 'div[data-q]'],
+  /*
+   * Google's own "Generating" bar: an answer not loaded yet. Every unopened
+   * region carries one, on 2026-12-17 (78 of 78) and on 2026-12-20 (76 of 76),
+   * and no loaded answer does (0 of 156). From 2026-12-20 the same skeleton also
+   * holds the hidden "An AI Overview is not available for this search" and
+   * "Can't generate an AI overview right now" lines, which is what the 12-20
+   * capture stored as 80 answers.
+   */
+  generating: ['[role="progressbar"][aria-label="Generating"]'],
 };
 
 export const AI_OVERVIEW = {
@@ -189,6 +198,15 @@ export const AI_OVERVIEW = {
   /** Inside a card: its link (a signed /goto) and the site name it shows. */
   sourceCardLink: ['a[href]'],
   sourceCardSiteName: ['span.EsfOKc'],
+  /*
+   * The "Show all" control under the source cards (aria-label "Show all related
+   * results", a "Show all" and a hidden "Show less" inside). From 2026-12-20 the
+   * slot draws three cards and loads the rest only when it is clicked; on
+   * 2026-12-17 the same control was there with every card already drawn. It
+   * sits beside the card list, in div.lDiRL after ul.hJYS7c; aiOverview.ts
+   * takes it only from there, never from People Also Ask.
+   */
+  showAll: ['div.lDiRL [role="button"][aria-expanded]', '[role="button"][aria-expanded][aria-label^="Show all" i]'],
 };
 
 export const FEATURED_SNIPPET = [
@@ -233,6 +251,23 @@ export const AD_MARKERS = [
   'span[aria-label="Ad" i]',
   'div[aria-label="Ads" i]',
 ];
+
+/**
+ * Pages Google puts in front of the results that only the person answers: its
+ * consent page ("Before you continue to Google") and its unusual-traffic
+ * reCAPTCHA. The reader clicks nothing while either shows (metadata.ts,
+ * googleInterstitial). Both are usually pages of their own (consent.google.com,
+ * /sorry/), where the content script never runs; these are for the times they
+ * are drawn over a results page. The texts are matched in English, as hl=en.
+ */
+export const INTERSTITIAL = {
+  consent: ['form[action*="consent.google."]', 'iframe[src*="consent.google."]'],
+  /** A dialog is the consent page only when it says so: results pages carry dialogs of their own. */
+  dialogs: ['[role="dialog"]', '[aria-modal="true"]'],
+  consentText: /Before you continue to Google/i,
+  captcha: ['iframe[src*="recaptcha"]', 'form#captcha-form', 'div#recaptcha', 'form[action*="/sorry/"]'],
+  captchaText: /unusual traffic from your computer network/i,
+};
 
 /** Snapshot only the results column, not the whole document. */
 export const SNAPSHOT_ROOTS = ['#rcnt', '#center_col', '#search', 'div[role="main"]'];

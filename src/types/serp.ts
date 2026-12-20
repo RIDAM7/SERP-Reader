@@ -75,7 +75,22 @@ export interface PAAItem {
   sourceDomain?: string;
   /** True when the answer was already in the DOM or was expanded by us. */
   expanded: boolean;
+  /**
+   * What the question's answer region held when read. From parser 1.5.0;
+   * absent where the region held nothing to say either way.
+   *
+   *   answered     an answer rendered, and `answer` is it
+   *   unavailable  Google visibly said it had none: "Can't generate an AI
+   *                overview right now. Try again later."
+   *   not loaded   Google's "Generating" skeleton and no answer: never opened,
+   *                or opened and still being written when captured. Its hidden
+   *                placeholder lines are not an answer (2026-12-20 stored them
+   *                as one, for all 80 questions)
+   */
+  answerStatus?: PAAAnswerStatus;
 }
+
+export type PAAAnswerStatus = 'answered' | 'unavailable' | 'not loaded';
 
 export interface CitedSource {
   title?: string;
@@ -121,6 +136,15 @@ export interface AIOverview {
   headings?: string[];
   bullets?: string[];
   sources: CitedSource[];
+  /**
+   * The slot's "Show all" control under its source cards, as captured. Absent
+   * when the slot had none. From parser 1.5.0.
+   *
+   *   opened  open when read: `sources` holds every card it loads
+   *   closed  never opened: `sources` holds only the cards drawn without it,
+   *           three on Google's page of 2026-12-20, every one on 2026-12-17's
+   */
+  showAll?: 'opened' | 'closed';
 }
 
 export interface FeaturedSnippet {

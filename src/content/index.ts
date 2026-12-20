@@ -10,7 +10,7 @@
  * IndexedDB would belong to Google rather than the extension; the parsed record
  * is handed to the service worker, which owns the database.
  */
-import { collectSerp, expandPAA, isGoogleSerp } from '../parser';
+import { collectSerp, expandPAA, googleInterstitial, isGoogleSerp, openAllSources } from '../parser';
 import { parsePAA } from '../parser/paa';
 import { nextItem, progress, type Queue } from '../queue/queue';
 import { getQueue, getSettings, onQueueChange, openNext, takePending, updateItem } from '../queue/store';
@@ -21,17 +21,50 @@ import type { SerpData } from '../types/serp';
 
 const onSerp = () => isGoogleSerp(location.href);
 
+/** Said instead of clicking: the reader never answers Google's consent page or its CAPTCHA. */
+const ASKED = {
+  consent: 'Google is showing its consent page ("Before you continue to Google"). Answer it yourself; SERP Reader clicked and saved nothing. Then press Collect, or Retry failed for a queue.',
+  captcha: "Google is asking you to confirm you're not a robot. Answer it yourself; SERP Reader clicked and saved nothing. Then press Collect, or Retry failed for a queue.",
+} as const;
+
+const seconds = (ms: number) => Math.round(ms / 1000);
+
+/**
+ * Read this page: open the overview's sources, then, when asked, each People
+ * Also Ask answer, then parse. What the clicks came to and the markup cannot
+ * say goes into the record's warnings.
+ */
 async function collect(opts: {
   expandPaa?: boolean;
   includeRawHtml?: boolean;
-  onProgress?: (n: number, of: number) => void;
+  onProgress?: (status: string) => void;
 }): Promise<SerpData> {
+  const asked = googleInterstitial(document);
+  if (asked) throw new Error(ASKED[asked]);
+  const notes: string[] = [];
+
+  // From 2026-12-20 the overview draws three source cards until "Show all" is clicked; see parser/aiOverview.ts.
+  opts.onProgress?.("Opening the overview's sources…");
+  const sources = await openAllSources(document);
+  if (sources.state === 'not taken') {
+    notes.push(`AI Overview: "Show all" was clicked and did not open, so ${sources.after} source cards were read`);
+  }
+
   if (opts.expandPaa) {
-    // Opens PAA items one at a time with a pause between; see parser/paa.ts.
-    await expandPAA(document, location.href, { onProgress: opts.onProgress });
+    // One question at a time, each waited for until its answer is in; see parser/paa.ts.
+    await expandPAA(document, location.href, {
+      onProgress: (n, of) => opts.onProgress?.(`Question ${n} of ${of}: waiting for its answer…`),
+      onAnswer: (o) => {
+        if (o.state === 'not loaded') notes.push(`People Also Ask "${o.question}": no answer after ${seconds(o.waitedMs)} s`);
+        else if (o.state === 'unavailable') notes.push(`People Also Ask "${o.question}": Google said it can't generate an answer right now`);
+        else if (o.unfinished) notes.push(`People Also Ask "${o.question}": still being written after ${seconds(o.waitedMs)} s, read as it stood`);
+      },
+      onGiveUp: (left) => notes.push(`People Also Ask: two answers in a row never loaded, so ${left} more were left closed`),
+    });
   }
   return collectSerp(document, location.href, {
     includeRawHtml: opts.includeRawHtml !== false,
+    notes,
   });
 }
 
@@ -46,7 +79,7 @@ function summary(d: SerpData): string {
   const bits = [`${d.organicResults.length} organic`];
   const answered = d.paa.filter((p) => p.expanded).length;
   if (d.paa.length) bits.push(answered ? `${d.paa.length} PAA (${answered} answered)` : `${d.paa.length} PAA`);
-  if (d.aiOverview?.present) bits.push('AI Overview');
+  if (d.aiOverview?.present) bits.push(`AI Overview (${d.aiOverview.sources.length} sources)`);
   else if (d.aiOverview?.status === 'ai_mode_reply') bits.push('AI Mode reply');
   else if (d.aiOverview?.status === 'writing') bits.push('overview still loading');
   // Said here, because a queue run never opens the popup's diagnostics.
@@ -112,7 +145,7 @@ async function capture(ui: FloatingUI): Promise<SerpData | null> {
   const settings = await getSettings();
   const data = await collect({
     ...settings,
-    onProgress: (n, of) => ui.setStatus(`Opening question ${n} of ${of}…`, 'busy'),
+    onProgress: (status) => ui.setStatus(status, 'busy'),
   });
   if (data.organicResults.length === 0) {
     ui.setStatus('No organic results found', 'error');
@@ -121,6 +154,21 @@ async function capture(ui: FloatingUI): Promise<SerpData | null> {
   await save(data);
   ui.setStatus(summary(data), 'ok');
   return data;
+}
+
+/**
+ * Why a saved capture of a queued search still counts as failed, so Retry
+ * failed takes it again; empty when it does not.
+ */
+function shortfalls(d: SerpData, expandPaa: boolean): string[] {
+  const out: string[] = [];
+  // Google never finished the overview in 30 s.
+  if (d.aiOverview?.status === 'writing') out.push('AI Overview still loading');
+  // Its "Show all" never opened: the sources are the first three cards.
+  if (d.aiOverview?.showAll === 'closed') out.push(`AI Overview sources not opened (${d.aiOverview.sources.length} read)`);
+  // Asked to open the answers, and not one came: 2026-12-20's capture, which stored none.
+  if (expandPaa && d.paa.length && !d.paa.some((p) => p.expanded)) out.push('People Also Ask answers did not load');
+  return out;
 }
 
 /**
@@ -136,12 +184,14 @@ async function captureQueued(ui: FloatingUI): Promise<void> {
   try {
     ui.setStatus('Waiting for the page to finish…', 'busy');
     await pageSettled(document);
+    const { expandPaa } = await getSettings();
     const data = await capture(ui);
+    const short = data ? shortfalls(data, expandPaa) : [];
     if (!data) await updateItem(pending.url, { status: 'failed', note: 'no organic results', at: new Date().toISOString() });
-    else if (data.aiOverview?.status === 'writing') {
-      // Saved, but Google never finished the overview in 30 s: failed, so Retry failed takes it again.
-      await updateItem(pending.url, { status: 'failed', note: 'AI Overview still loading', serpId: data.id, at: data.collectedAt });
-      ui.setStatus(`${summary(data)} · marked failed, retry it`, 'error');
+    else if (short.length) {
+      // Saved, and kept: the retry is a second capture beside it, not a replacement.
+      await updateItem(pending.url, { status: 'failed', note: short.join('; '), serpId: data.id, at: data.collectedAt });
+      ui.setStatus(`${summary(data)} · ${short.join('; ')} · marked failed, retry it`, 'error');
     }
   } catch (err) {
     const note = err instanceof Error ? err.message : String(err);

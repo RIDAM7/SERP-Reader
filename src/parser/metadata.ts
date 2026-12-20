@@ -8,6 +8,8 @@
  * comparable to the next one.
  */
 import type { SerpFeature, SerpMetadata } from '../types/serp';
+import { INTERSTITIAL } from './selectors';
+import { hiddenInMarkup, pickAll, text } from './utils';
 
 const GOOGLE_SEARCH = /^\/(search|webhp)$/;
 
@@ -18,6 +20,23 @@ export function isGoogleSerp(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Is Google asking the person something before it shows results: its consent
+ * page, or its "unusual traffic" reCAPTCHA? Null when not.
+ *
+ * The reader never answers either. Opening the overview's sources and the
+ * People Also Ask answers are clicks on the page, and a click must not land on
+ * a consent button or a CAPTCHA, so a capture stops here and says why.
+ */
+export function googleInterstitial(doc: Document): 'consent' | 'captcha' | null {
+  const shown = (el: Element) => !hiddenInMarkup(el);
+  if (pickAll(doc, INTERSTITIAL.consent).some(shown)) return 'consent';
+  if (pickAll(doc, INTERSTITIAL.dialogs).some((el) => shown(el) && INTERSTITIAL.consentText.test(text(el)))) return 'consent';
+  if (pickAll(doc, INTERSTITIAL.captcha).some(shown)) return 'captcha';
+  if (doc.body && INTERSTITIAL.captchaText.test(doc.body.textContent ?? '') && !doc.querySelector('#rso, #search')) return 'captcha';
+  return null;
 }
 
 export function parseMetadata(

@@ -8,15 +8,18 @@
  * `expanded: false` says the answer was never rendered rather than implying it
  * was empty.
  *
- * `expandPAA` opens them one at a time, with a pause between each. That is a
- * deliberate speed limit, not an oversight: this is a reader driven by a person
- * clicking a button, and hammering the accordion would make it look like
- * something else.
+ * `expandPAA` opens them one at a time, and waits for each answer before the
+ * next. That is a deliberate speed limit, not an oversight: this is a reader
+ * driven by a person clicking a button, and hammering the accordion would make
+ * it look like something else. From 2026-12-20 every answer is an AI answer
+ * Google writes after the click, so the wait is for it to finish, not a pause.
  */
-import type { PAAItem } from '../types/serp';
-import { cardSources } from './aiOverview';
+import type { PAAAnswerStatus, PAAItem } from '../types/serp';
+import { AIO_PLACEHOLDER, cardSources, writingShown } from './aiOverview';
 import { PAA } from './selectors';
-import { cleanUrl, closestAny, domainOf, isGoogleInternal, pick, pickAll, text, textFrom } from './utils';
+import {
+  cleanUrl, closestAny, domainOf, hiddenInMarkup, isGoogleInternal, pick, pickAll, text, textFrom, visibleText,
+} from './utils';
 
 function questionOf(container: Element): string {
   const attr = container.getAttribute('data-q') ?? container.getAttribute('data-initq');
@@ -93,7 +96,50 @@ function sourceOf(region: Element, pageUrl: string): { url?: string; domain?: st
   return {};
 }
 
-const answerOf = (el: Element): string => textFrom(answerRegion(el), PAA.answer);
+/** Is all that is left of this text Google's placeholder lines? */
+const onlyPlaceholder = (t: string): boolean => !t.replace(AIO_PLACEHOLDER, '').replace(/[\s.]+/g, '');
+
+/**
+ * The answer in a region: its visible text, never the placeholder.
+ *
+ * Google's skeleton for an unloaded answer is a div.YzCcne, which PAA.answer
+ * matches, holding an empty spinner, the "Generating" bar and, from 2026-12-20,
+ * two hidden lines: "An AI Overview is not available for this search" and
+ * "Can't generate an AI overview right now. Try again later." text() read
+ * those as the answer; the expand pass then took every question for answered
+ * and opened none. Hidden lines are not read now, and a region showing only
+ * the placeholder has no answer: it is Google saying so (statusOf).
+ */
+function answerText(region: Element): string {
+  for (const el of pickAll(region, PAA.answer)) {
+    const t = visibleText(el);
+    if (t && !onlyPlaceholder(t)) return t;
+  }
+  return '';
+}
+
+/** Google's "Generating" bar in the region, not hidden: the answer has not landed. */
+const generating = (region: Element): boolean =>
+  pickAll(region, PAA.generating).some((el) => !hiddenInMarkup(el, region)) || writingShown(region);
+
+/** Google visibly saying it has no answer: a placeholder line in the region, not hidden. */
+function refused(region: Element): boolean {
+  for (const el of Array.from(region.querySelectorAll('span, div'))) {
+    if (el.children.length && !Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent?.trim())) continue;
+    const t = text(el);
+    if (t && t.length < 200 && onlyPlaceholder(t) && !hiddenInMarkup(el, region)) return true;
+  }
+  return false;
+}
+
+function statusOf(region: Element, answer: string): PAAAnswerStatus | undefined {
+  if (answer) return 'answered';
+  if (refused(region)) return 'unavailable';
+  if (generating(region)) return 'not loaded';
+  return undefined;
+}
+
+const answerOf = (el: Element): string => answerText(answerRegion(el));
 
 export function parsePAA(doc: Document, pageUrl: string): PAAItem[] {
   const containers = pickAll(doc, PAA.containers);
@@ -118,8 +164,10 @@ export function parsePAA(doc: Document, pageUrl: string): PAAItem[] {
     if (toggle) read.add(toggle);
 
     const region = answerRegion(toggle ?? c);
-    const answer = textFrom(region, PAA.answer);
-    const { url, domain } = sourceOf(region, pageUrl);
+    const answer = answerText(region);
+    // A source is the answer's: none is read for a placeholder or a skeleton.
+    const { url, domain } = answer ? sourceOf(region, pageUrl) : {};
+    const answerStatus = statusOf(region, answer);
 
     out.push({
       order: out.length + 1,
@@ -128,6 +176,7 @@ export function parsePAA(doc: Document, pageUrl: string): PAAItem[] {
       sourceUrl: url,
       sourceDomain: domain,
       expanded: Boolean(answer),
+      ...(answerStatus ? { answerStatus } : {}),
     });
   }
   return out;
@@ -135,53 +184,98 @@ export function parsePAA(doc: Document, pageUrl: string): PAAItem[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** How one opened question's answer came out, and how long it was waited for. */
+export interface PAAOutcome {
+  question: string;
+  state: PAAAnswerStatus;
+  /** Answered, but Google was still writing it when the wait ran out: captured as it stood. */
+  unfinished?: boolean;
+  waitedMs: number;
+}
+
 /**
  * The pause, then up to `timeoutMs` more for the answer to finish.
  *
- * An AI answer streams in after the click, so the first text to appear is not
- * the answer yet. Finished means the text stopped growing across two polls.
+ * An AI answer is written after the click, so the first text to appear is not
+ * the answer yet. Finished means an answer with no "Generating" bar or
+ * "Thinking" line left, or Google showing its placeholder, and either one
+ * unchanged for `quietMs`. The region is looked up on every poll: Google
+ * replaces the skeleton rather than filling it.
  */
-async function settle(toggle: Element, delayMs: number, timeoutMs: number): Promise<void> {
+async function awaitAnswer(
+  toggle: Element,
+  delayMs: number,
+  quietMs: number,
+  timeoutMs: number,
+): Promise<Omit<PAAOutcome, 'question'>> {
+  const started = Date.now();
   await sleep(delayMs);
-  const until = Date.now() + timeoutMs;
-  let last = -1;
-  let steady = 0;
-  while (Date.now() < until) {
-    const len = answerOf(toggle).length;
-    steady = len > 0 && len === last ? steady + 1 : 0;
-    if (steady >= 2) return;
-    last = len;
+  let seen = '';
+  let since = Date.now();
+  for (;;) {
+    const region = answerRegion(toggle);
+    const answer = answerText(region);
+    const busy = generating(region);
+    const state: PAAAnswerStatus = answer ? 'answered' : refused(region) ? 'unavailable' : 'not loaded';
+    const now = Date.now();
+    const look = `${state}|${answer.length}|${busy}`;
+    if (look !== seen) {
+      seen = look;
+      since = now;
+    }
+    if (state !== 'not loaded' && !busy && now - since >= quietMs) return { state, waitedMs: now - started };
+    if (now - started >= delayMs + timeoutMs) {
+      return state === 'answered' && busy
+        ? { state, unfinished: true, waitedMs: now - started }
+        : { state, waitedMs: now - started };
+    }
     await sleep(250);
   }
 }
 
 /**
- * Open each question, wait for its answer to render, and re-read.
+ * Open each question, wait for its answer to finish, and re-read.
  *
  * Optional. Each toggle is clicked once, and never when it is open or its
  * answer is already rendered, because a click there closes it. Each is
- * scrolled into view first, so the person watching sees which one is opening.
- * Google adds questions below the ones opened; those are read, not opened.
- * Returns the re-parsed list; on any failure it returns what it has rather
- * than throwing, because a partial expansion is still more than none.
+ * scrolled into view first, so the person watching sees which one is opening,
+ * and the next is opened only once this one's answer is in, Google has said it
+ * has none, or `timeoutMs` has passed. Two questions in a row with nothing
+ * after the full wait stop the pass: Google is not answering this page, and
+ * the rest would cost the same wait for the same nothing. Google adds
+ * questions below the ones opened; those are read, not opened. Returns the
+ * re-parsed list; on any failure it returns what it has rather than throwing,
+ * because a partial expansion is still more than none.
  */
 export async function expandPAA(
   doc: Document,
   pageUrl: string,
-  opts: { delayMs?: number; max?: number; timeoutMs?: number; onProgress?: (n: number, of: number) => void } = {},
+  opts: {
+    delayMs?: number;
+    max?: number;
+    timeoutMs?: number;
+    quietMs?: number;
+    onProgress?: (n: number, of: number) => void;
+    onAnswer?: (outcome: PAAOutcome) => void;
+    /** The pass stopped early, with `left` questions not opened. */
+    onGiveUp?: (left: number) => void;
+  } = {},
 ): Promise<PAAItem[]> {
   const delay = opts.delayMs ?? 700;
   const max = opts.max ?? 10;
-  const timeout = opts.timeoutMs ?? 5000;
+  const timeout = opts.timeoutMs ?? 30000;
+  const quiet = opts.quietMs ?? 1500;
 
-  const toggles = new Set<HTMLElement>();
+  const toggles = new Map<HTMLElement, string>();
   for (const c of pickAll(doc, PAA.containers)) {
     const toggle = toggleOf(c);
-    if (toggle && looksLikeQuestion(questionOf(c))) toggles.add(toggle);
+    const question = questionOf(c);
+    if (toggle && !toggles.has(toggle) && looksLikeQuestion(question)) toggles.set(toggle, question);
   }
   const closed = (t: HTMLElement) => t.getAttribute('aria-expanded') !== 'true' && !answerOf(t);
-  const todo = [...toggles].filter(closed).slice(0, max);
+  const todo = [...toggles.keys()].filter(closed).slice(0, max);
 
+  let nothing = 0;
   for (const [i, toggle] of todo.entries()) {
     if (!closed(toggle)) continue;
     opts.onProgress?.(i + 1, todo.length);
@@ -191,7 +285,13 @@ export async function expandPAA(
     } catch {
       continue;
     }
-    await settle(toggle, delay, timeout);
+    const outcome = await awaitAnswer(toggle, delay, quiet, timeout);
+    opts.onAnswer?.({ question: toggles.get(toggle) ?? '', ...outcome });
+    nothing = outcome.state === 'not loaded' ? nothing + 1 : 0;
+    if (nothing >= 2 && i + 1 < todo.length) {
+      opts.onGiveUp?.(todo.length - i - 1);
+      break;
+    }
   }
 
   return parsePAA(doc, pageUrl);

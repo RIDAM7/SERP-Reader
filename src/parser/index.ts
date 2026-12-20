@@ -20,6 +20,12 @@ export interface CollectOptions {
   includeRawHtml?: boolean;
   /** Hard ceiling on the snapshot, so one capture cannot fill the database. */
   maxRawHtmlBytes?: number;
+  /**
+   * What the live page did before this read and the markup cannot say: an
+   * answer waited 30 s for and never loaded, a Show all that did not open.
+   * Kept in the record's warnings.
+   */
+  notes?: string[];
 }
 
 function safely<T>(label: string, warnings: string[], fn: () => T, fallback: T): T {
@@ -59,7 +65,7 @@ function snapshot(doc: Document, maxBytes: number, warnings: string[]): string |
 
 export function collectSerp(doc: Document, pageUrl: string, opts: CollectOptions = {}): SerpData {
   const started = Date.now();
-  const warnings: string[] = [];
+  const warnings: string[] = [...(opts.notes ?? [])];
 
   const organicResult = safely('organic', warnings, () => parseOrganic(doc, pageUrl), {
     organic: [],
@@ -154,6 +160,8 @@ export { isGoogleSerp } from './metadata';
  * Node disagree about, and that disagreement is invisible through collectSerp.
  */
 export { domainFromCite } from './utils';
-export { expandPAA } from './paa';
+export { expandPAA, type PAAOutcome } from './paa';
+export { openAllSources, type SourcesOutcome } from './aiOverview';
+export { googleInterstitial } from './metadata';
 // test/reparse.mjs stamps it on a re-read export, whether or not any capture had a snapshot.
 export { PARSER_VERSION } from './selectors';

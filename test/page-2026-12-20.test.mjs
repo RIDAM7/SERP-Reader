@@ -1,0 +1,261 @@
+/**
+ * Google's results page as served from 2026-12-20.
+ *
+ * The fixture is the results column of a real capture: "llms txt", gl=us,
+ * hl=en, pws=0, desktop, 2026-12-20 06:09 UTC, from the owner's queue run. On
+ * it the overview draws three source cards and a "Show all" control that loads
+ * the rest, and every People Also Ask region holds Google's loading skeleton:
+ * a "Generating" bar and two hidden placeholder lines, which parser 1.4.2 read
+ * as the answer to all 80 questions of that morning and so opened none.
+ *
+ * linkedom runs no Google script, so a click opens nothing by itself. Each
+ * test stands in for Google: a click on the control adds cards, a click on a
+ * question draws an answer into its region after a delay, as the live page
+ * does after the click.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { parseHTML } from 'linkedom';
+
+import { collectSerp, expandPAA, googleInterstitial, openAllSources } from './.parser.mjs';
+
+const URL_LLMS = 'https://www.google.com/search?q=llms%20txt&gl=us&hl=en&pws=0';
+const HTML = readFileSync('test/fixtures/page-2026-12-20-llms-txt.html', 'utf8');
+const QUESTIONS = [
+  'What is an LLMs.txt file?',
+  'Is LLMs.txt still used?',
+  'Does LLMs.txt actually work?',
+  'How to make an LLMs.txt file?',
+];
+// A loaded AI answer, as Google draws one: the rendered first answer of the 2026-11-02 capture, sources on forbes.com.
+const LOADED = (() => {
+  const { document } = parseHTML(readFileSync('test/fixtures/paa-2026-11-02-geo-vs-seo.html', 'utf8'));
+  const first = document.querySelector('div.cUnQKe [aria-expanded]');
+  return document.getElementById(first.getAttribute('aria-controls')).innerHTML;
+})();
+
+const load = () => parseHTML(HTML).document;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const read = (doc) => collectSerp(doc, URL_LLMS, { includeRawHtml: false });
+const control = (doc) => doc.querySelector('div.lDiRL [role="button"]');
+const toggles = (doc) => [...doc.querySelectorAll('div.cUnQKe [aria-expanded]')];
+const regionOf = (doc, t) => doc.getElementById(t.getAttribute('aria-controls'));
+
+/**
+ * Every click on the page, in order, by name: the question's index, 'show all'
+ * for the overview's control, else the tag. Names, because a failing
+ * deepEqual of linkedom elements prints the whole page and never finishes.
+ */
+function recordClicks(doc) {
+  const clicks = [];
+  const qs = toggles(doc);
+  const ctl = control(doc);
+  doc.addEventListener(
+    'click',
+    (e) => clicks.push(e.target === ctl ? 'show all' : qs.includes(e.target) ? qs.indexOf(e.target) : e.target.tagName),
+    true,
+  );
+  return clicks;
+}
+
+/** Google's Show all: open the control and, when asked, draw `more` cards after `afterMs`. */
+function showAllLoads(doc, { more = 0, afterMs = 0, opens = true } = {}) {
+  const list = doc.querySelector('ul.hJYS7c');
+  const card = list.querySelector('li.Ioqnib');
+  doc.addEventListener('click', (e) => {
+    if (e.target !== control(doc)) return;
+    if (opens) e.target.setAttribute('aria-expanded', 'true');
+    setTimeout(() => {
+      for (let i = 0; i < more; i++) {
+        const c = card.cloneNode(true);
+        c.querySelector('a').setAttribute('href', `/goto?url=CAESextra${i}`);
+        list.append(c);
+      }
+    }, afterMs);
+  });
+}
+
+test('12-20: the overview shows three cards and a closed Show all, and the record says so', () => {
+  const { aiOverview } = read(load());
+  assert.equal(aiOverview.present, true);
+  assert.deepEqual(aiOverview.sources.map((s) => s.domain), ['llmstxt.org', 'developer.chrome.com', 'ahrefs.com']);
+  assert.equal(aiOverview.showAll, 'closed', 'a reading of three cards must say the list was never opened');
+});
+
+test('12-20: Show all is clicked once, on the overview\'s own control, and the cards it loads are read', async () => {
+  const doc = load();
+  const clicks = recordClicks(doc);
+  showAllLoads(doc, { more: 6, afterMs: 150 });
+
+  const outcome = await openAllSources(doc, { delayMs: 0, quietMs: 200, graceMs: 2000, timeoutMs: 3000 });
+
+  assert.deepEqual(outcome, { state: 'opened', before: 3, after: 9 });
+  assert.deepEqual(clicks, ['show all'], 'clicked something other than the overview\'s Show all, once');
+  const { aiOverview } = read(doc);
+  assert.equal(aiOverview.sources.length, 9);
+  assert.equal(aiOverview.showAll, 'opened');
+
+  // Open already, by the person or a capture before: a click would close it, so none is made.
+  assert.deepEqual(await openAllSources(doc, { delayMs: 0 }), { state: 'already open', before: 9, after: 9 });
+  assert.equal(clicks.length, 1);
+});
+
+test('12-20: a Show all that opens with no card added, or never opens, is said as such', async () => {
+  // 12-17's page: the control was there with every card drawn already.
+  const drawn = load();
+  showAllLoads(drawn, { more: 0 });
+  assert.deepEqual(await openAllSources(drawn, { delayMs: 0, graceMs: 300, timeoutMs: 2000 }), {
+    state: 'no more',
+    before: 3,
+    after: 3,
+  });
+
+  const ignored = load();
+  assert.deepEqual(await openAllSources(ignored, { delayMs: 0, graceMs: 100, timeoutMs: 400 }), {
+    state: 'not taken',
+    before: 3,
+    after: 3,
+  });
+  assert.equal(read(ignored).aiOverview.showAll, 'closed');
+});
+
+test('12-20: a Show all inside People Also Ask is never the overview\'s, and is never clicked', async () => {
+  const doc = load();
+  // An opened answer drawn by the same component, cards and control included.
+  const region = regionOf(doc, toggles(doc)[0]);
+  region.innerHTML = `<div class="YzCcne"><ul class="hJYS7c">${doc.querySelector('li.Ioqnib').outerHTML}</ul>${
+    doc.querySelector('div.lDiRL').outerHTML
+  }</div>`;
+  const inPAA = region.querySelector('div.lDiRL [role="button"]');
+  const clicks = recordClicks(doc);
+  // And the overview without its own.
+  control(doc).closest('div.lDiRL').remove();
+
+  assert.equal((await openAllSources(doc, { delayMs: 0 })).state, 'none');
+  assert.deepEqual(clicks, []);
+  assert.equal(inPAA.getAttribute('aria-expanded'), 'false');
+  assert.equal(read(doc).aiOverview.showAll, undefined);
+});
+
+test('12-20: a region holding only Google\'s skeleton has no answer, and its placeholder is not one', () => {
+  const { paa, diagnostics } = read(load());
+  assert.deepEqual(paa.map((p) => p.question), QUESTIONS);
+  for (const p of paa) {
+    assert.equal(p.answer, undefined, `"${p.question}" read the hidden placeholder as its answer`);
+    assert.equal(p.expanded, false);
+    assert.equal(p.answerStatus, 'not loaded');
+    assert.equal(p.sourceUrl, undefined);
+  }
+  assert.equal(diagnostics.parserVersion, '1.5.0');
+});
+
+test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {
+  const doc = load();
+  const ts = toggles(doc);
+  const clicks = recordClicks(doc);
+  const landed = [];
+  const clickedAt = [];
+  // Google: the skeleton stays for 250 ms after the click, then the answer replaces it.
+  doc.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!ts.includes(t)) return;
+    clickedAt.push(Date.now());
+    t.setAttribute('aria-expanded', 'true');
+    setTimeout(() => {
+      regionOf(doc, t).innerHTML = LOADED;
+      landed.push(Date.now());
+    }, 250);
+  });
+  const outcomes = [];
+
+  const paa = await expandPAA(doc, URL_LLMS, {
+    delayMs: 0,
+    quietMs: 150,
+    timeoutMs: 3000,
+    onAnswer: (o) => outcomes.push(o),
+  });
+
+  assert.deepEqual(clicks, [0, 1, 2, 3], 'every question opened, once, in order: the skeleton is not an answer');
+  for (let i = 1; i < ts.length; i++) assert.ok(clickedAt[i] >= landed[i - 1], `question ${i + 1} opened before answer ${i} landed`);
+  assert.deepEqual(outcomes.map((o) => [o.question, o.state]), QUESTIONS.map((q) => [q, 'answered']));
+  assert.ok(outcomes.every((o) => o.waitedMs >= 250 && !o.unfinished));
+  for (const p of paa) {
+    assert.equal(p.expanded, true);
+    assert.equal(p.answerStatus, 'answered');
+    assert.match(p.answer, /^AI Mode replied:/);
+    assert.equal(p.sourceDomain, 'forbes.com');
+  }
+});
+
+test('12-20: an answer Google refuses is unavailable, one that never comes is not loaded, and two of those stop the pass', async () => {
+  const doc = load();
+  const ts = toggles(doc);
+  const clicks = recordClicks(doc);
+  // Google: the first question shows "Can't generate an AI overview right now"; the others never load.
+  doc.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t !== ts[0]) return;
+    t.setAttribute('aria-expanded', 'true');
+    const region = regionOf(doc, t);
+    region.querySelector('[role="progressbar"]').remove();
+    region.querySelector('span[jsname="L1sC6e"]').removeAttribute('style');
+  });
+  const outcomes = [];
+  let left = null;
+
+  const paa = await expandPAA(doc, URL_LLMS, {
+    delayMs: 0,
+    quietMs: 100,
+    timeoutMs: 300,
+    onAnswer: (o) => outcomes.push(o),
+    onGiveUp: (n) => (left = n),
+  });
+
+  assert.deepEqual(clicks, [0, 1, 2], 'after two answers in a row never loaded, the last question is left closed');
+  assert.deepEqual(outcomes.map((o) => o.state), ['unavailable', 'not loaded', 'not loaded']);
+  assert.ok(outcomes[1].waitedMs >= 300, 'a question that never loads is waited for the full timeout');
+  assert.equal(left, 1);
+  assert.deepEqual(paa.map((p) => p.answerStatus), ['unavailable', 'not loaded', 'not loaded', 'not loaded']);
+  for (const p of paa) {
+    assert.equal(p.answer, undefined, 'Google\'s placeholder stored as an answer');
+    assert.equal(p.expanded, false);
+  }
+});
+
+test('12-20: answers drawn with the overview\'s own label do not turn a reply in the slot into an overview', () => {
+  const doc = load();
+  // The slot without its own label: an AI Mode reply ("AI Mode replied:" is in it).
+  for (const el of doc.querySelectorAll('[role="heading"]')) {
+    if (el.textContent.trim() === 'AI Overview' && !el.closest('div.cUnQKe')) el.remove();
+  }
+  assert.equal(read(doc).aiOverview.status, 'ai_mode_reply');
+  // Opened answers carry a visible "AI Overview" label each, as on 2026-12-17's pages.
+  for (const t of toggles(doc)) {
+    regionOf(doc, t).innerHTML = `<div class="Fzsovc" role="heading">AI Overview</div>${LOADED}`;
+  }
+  assert.equal(read(doc).aiOverview.status, 'ai_mode_reply');
+});
+
+test('the reader stops on Google\'s consent page and its CAPTCHA, and on nothing else', () => {
+  assert.equal(googleInterstitial(load()), null);
+  for (const f of readdirSync('test/fixtures').filter((f) => f.endsWith('.html'))) {
+    assert.equal(googleInterstitial(parseHTML(readFileSync(`test/fixtures/${f}`, 'utf8')).document), null, f);
+  }
+
+  const consent = load();
+  consent.body.insertAdjacentHTML(
+    'beforeend',
+    '<div role="dialog" aria-modal="true"><h1>Before you continue to Google</h1><button>Accept all</button></div>',
+  );
+  assert.equal(googleInterstitial(consent), 'consent');
+  consent.querySelector('[role="dialog"]').setAttribute('style', 'display:none');
+  assert.equal(googleInterstitial(consent), null, 'a hidden dialog is not in front of anything');
+
+  // Google's /sorry/ page, as the browser pane met it on 2026-12-20 06:40 UTC.
+  const { document: sorry } = parseHTML(
+    '<html><body><form id="captcha-form" action="index"><div id="recaptcha"></div></form>' +
+      '<div>Our systems have detected unusual traffic from your computer network. This page checks to see if it\'s really you sending the requests, and not a robot.</div></body></html>',
+  );
+  assert.equal(googleInterstitial(sorry), 'captcha');
+});

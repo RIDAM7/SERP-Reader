@@ -12,8 +12,8 @@
 import type { AIOverview, CitedSource } from '../types/serp';
 import { AI_OVERVIEW } from './selectors';
 import {
-  canonicalKey, cleanLabel, closestAny, domainFromMarkup, domainFromSourceRecord, domainOf, firstGroup, isGoogleInternal,
-  pick, pickAll, resolveHref, text, textFrom,
+  canonicalKey, cleanLabel, closestAny, domainFromMarkup, domainFromSourceRecord, domainOf, firstGroup, hiddenInMarkup,
+  isGoogleInternal, pick, pickAll, resolveHref, text, textFrom,
 } from './utils';
 
 /** A bare domain used as a citation chip: `forbes.com`, `seobility.net`. */
@@ -191,26 +191,8 @@ function citations(container: Element, pageUrl: string): CitedSource[] {
  * you count it. An earlier read of this corpus reported "73 of 75 searches
  * could not generate an overview", which was this string and nothing else.
  */
-const AIO_PLACEHOLDER =
-  /An AI Overview is not available for this search|Can't generate an AI overview right now|Try again later/gi;
-
-/**
- * Hidden in the markup itself: an inline display:none or visibility:hidden, or
- * the `hidden` attribute, on the element or any ancestor.
- *
- * Markup only, never getComputedStyle, so a live capture and a re-parse of its
- * snapshot under Node give the same answer — the lesson of domainFromCite. It is
- * enough for the placeholder: on all 164 captures to 2026-10-15 Google hid it
- * with an inline style. aria-hidden is not hiding: it hides from screen
- * readers, not from the eye.
- */
-function hiddenInMarkup(el: Element): boolean {
-  for (let e: Element | null = el; e; e = e.parentElement) {
-    const style = (e.getAttribute('style') ?? '').replace(/\s+/g, '').toLowerCase();
-    if (style.includes('display:none') || style.includes('visibility:hidden') || e.hasAttribute('hidden')) return true;
-  }
-  return false;
-}
+export const AIO_PLACEHOLDER =
+  /An AI Overview is not available for this search|Can['’]t generate an AI overview right now|Try again later/gi;
 
 /** An element's own text, not its children's. */
 const ownText = (el: Element): string =>
@@ -241,24 +223,126 @@ function placeholderShown(container: Element): boolean {
  */
 const WRITING = /^(Thinking|Searching|Thinking a little longer)$/i;
 
-/** Is the overview slot still being written? A visible status line in it, never one in People Also Ask. */
-export function overviewWriting(doc: Document): boolean {
-  for (const c of pickAll(doc, AI_OVERVIEW.containers)) {
-    if (closestAny(c, AI_OVERVIEW.notInside)) continue;
-    for (const el of Array.from(c.querySelectorAll('span, div'))) {
-      if (WRITING.test(ownText(el).trim()) && !hiddenInMarkup(el) && !closestAny(el, AI_OVERVIEW.notInside)) return true;
-    }
+/** A visible "Thinking" or "Searching" line inside `root`. */
+export function writingShown(root: ParentNode, skip: (el: Element) => boolean = () => false): boolean {
+  for (const el of Array.from(root.querySelectorAll('span, div'))) {
+    if (WRITING.test(ownText(el).trim()) && !hiddenInMarkup(el) && !skip(el)) return true;
   }
   return false;
+}
+
+/** Is the overview slot still being written? A visible status line in it, never one in People Also Ask. */
+export function overviewWriting(doc: Document): boolean {
+  const inPAA = (el: Element) => Boolean(closestAny(el, AI_OVERVIEW.notInside));
+  return pickAll(doc, AI_OVERVIEW.containers).some((c) => !inPAA(c) && writingShown(c, inPAA));
 }
 
 /**
  * The slot's own label, visible. English only: hl=en is what the captures use,
  * and a Hindi label reads as "no label", which can only move a reply-shaped
  * slot to ai_mode_reply — never an overview without an AI Mode marker.
+ *
+ * Never a label inside People Also Ask. An opened answer is drawn by the same
+ * component, label and all: on 2026-12-17 the pages carried six of them in
+ * their answers beside the slot's one, and a reply in the slot would have read
+ * as an overview on their strength alone. Every capture on file has the slot's
+ * own label where it has one, so this moves none of them.
  */
 function overviewLabelShown(doc: Document): boolean {
-  return pickAll(doc, AI_OVERVIEW.label).some((el) => /^AI Overview$/i.test(text(el)) && !hiddenInMarkup(el));
+  return pickAll(doc, AI_OVERVIEW.label).some(
+    (el) => /^AI Overview$/i.test(text(el)) && !hiddenInMarkup(el) && !closestAny(el, AI_OVERVIEW.notInside),
+  );
+}
+
+/**
+ * The slot's "Show all" control for its source cards, or null.
+ *
+ * Only the one beside the slot's own card list: inside the list's parent and
+ * not inside the list, never in People Also Ask, whose AI answers draw their
+ * own cards and their own control. English only, like the label: the control
+ * says "Show all" or, once open, "Show less".
+ */
+function showAllControl(container: Element): HTMLElement | null {
+  const list = firstGroup(container, AI_OVERVIEW.sourceCards)[0]?.parentElement;
+  const around = list?.parentElement;
+  if (!list || !around) return null;
+  for (const el of pickAll(around, AI_OVERVIEW.showAll)) {
+    if (list.contains(el) || closestAny(el, AI_OVERVIEW.notInside)) continue;
+    if (/\bShow (all|less)\b/i.test(`${el.getAttribute('aria-label') ?? ''} ${text(el)}`)) return el as HTMLElement;
+  }
+  return null;
+}
+
+/** The overview's source cards as drawn now: the slot's, never People Also Ask's. */
+function cardCount(doc: Document): number {
+  const container = bestContainer(doc);
+  return container ? firstGroup(container, AI_OVERVIEW.sourceCards).length : 0;
+}
+
+/**
+ * What opening the overview's source list came to.
+ *
+ *   none          no control: no overview, no cards, or every card drawn
+ *   already open  the control was open before this ran, by the person or a
+ *                 capture before; it is never clicked then, a click closes it
+ *   opened        clicked, and more cards came
+ *   no more       clicked, the control opened, no card was added: every card
+ *                 was drawn already, as on 2026-12-17
+ *   not taken     clicked, and the control never opened
+ */
+export interface SourcesOutcome {
+  state: 'none' | 'already open' | 'opened' | 'no more' | 'not taken';
+  before: number;
+  after: number;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Click the overview's own "Show all", once, and wait for the cards it loads.
+ *
+ * From 2026-12-20 Google draws three source cards and the rest only after this
+ * click, and parseAIOverview reads the cards on the page: the 12-20 capture
+ * holds 2.4 sources an overview against 7.8 on 12-17. Done when the card count
+ * has grown and held still for `quietMs`; a control that opens with no card
+ * added is given `graceMs` to add one; nothing waits past `timeoutMs`. Runs
+ * after the overview has finished writing (content/settle.ts), and clicks
+ * nothing else.
+ */
+export async function openAllSources(
+  doc: Document,
+  { delayMs = 300, quietMs = 1000, graceMs = 4000, timeoutMs = 10000 } = {},
+): Promise<SourcesOutcome> {
+  const container = bestContainer(doc);
+  const control = container ? showAllControl(container) : null;
+  const before = cardCount(doc);
+  if (!control) return { state: 'none', before, after: before };
+  if (control.getAttribute('aria-expanded') === 'true') return { state: 'already open', before, after: before };
+
+  try {
+    control.scrollIntoView?.({ block: 'center' });
+    control.click();
+  } catch {
+    return { state: 'not taken', before, after: before };
+  }
+  const clicked = Date.now();
+  await sleep(delayMs);
+  let last = before;
+  let since = clicked;
+  for (;;) {
+    const now = Date.now();
+    const n = cardCount(doc);
+    if (n !== last) {
+      last = n;
+      since = now;
+    }
+    const current = bestContainer(doc);
+    const open = ((current && showAllControl(current)) ?? control).getAttribute('aria-expanded') === 'true';
+    if (n > before && now - since >= quietMs) return { state: 'opened', before, after: n };
+    if (open && n === before && now - clicked >= graceMs) return { state: 'no more', before, after: n };
+    if (now - clicked >= timeoutMs) return { state: n > before ? 'opened' : open ? 'no more' : 'not taken', before, after: n };
+    await sleep(250);
+  }
 }
 
 /** The AI Mode reply component's own heading: "AI Mode reply for <query>" or "AI Mode replied:". */
@@ -328,6 +412,8 @@ export function parseAIOverview(doc: Document, pageUrl: string): AIOverview {
     .filter(Boolean)
     .slice(0, 20);
 
+  const control = showAllControl(container);
+
   return {
     present: status === 'rendered',
     status,
@@ -336,5 +422,6 @@ export function parseAIOverview(doc: Document, pageUrl: string): AIOverview {
     headings: headings.length ? headings : undefined,
     bullets: bullets.length ? bullets : undefined,
     sources,
+    ...(control ? { showAll: control.getAttribute('aria-expanded') === 'true' ? 'opened' : 'closed' } : {}),
   };
 }

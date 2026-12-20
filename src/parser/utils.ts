@@ -67,6 +67,52 @@ export function text(el: Element | null | undefined): string {
   return (source.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
+const hiddenByOwnMarkup = (e: Element): boolean => {
+  const style = (e.getAttribute('style') ?? '').replace(/\s+/g, '').toLowerCase();
+  return style.includes('display:none') || style.includes('visibility:hidden') || e.hasAttribute('hidden');
+};
+
+/**
+ * Hidden in the markup itself: an inline display:none or visibility:hidden, or
+ * the `hidden` attribute, on the element or any ancestor up to `within`.
+ *
+ * Markup only, never getComputedStyle, so a live capture and a re-parse of its
+ * snapshot under Node give the same answer — the lesson of domainFromCite. It is
+ * enough for Google's placeholders: on all 164 captures to 2026-10-15 Google hid
+ * the overview's with an inline style, and the People Also Ask skeleton of
+ * 2026-12-20 hides its own the same way. aria-hidden is not hiding: it hides
+ * from screen readers, not from the eye.
+ */
+export function hiddenInMarkup(el: Element, within?: Element): boolean {
+  for (let e: Element | null = el; e; e = e.parentElement) {
+    if (hiddenByOwnMarkup(e)) return true;
+    if (e === within) break;
+  }
+  return false;
+}
+
+/**
+ * text(), less what the markup hides inside the element.
+ *
+ * For an answer region, whose loading skeleton carries Google's hidden "An AI
+ * Overview is not available for this search" lines from 2026-12-20: text()
+ * read them as the answer to all 80 questions of that morning's capture. Only
+ * descendants are judged, not the element's own ancestors, so an answer Google
+ * ships rendered inside a collapsed question still reads.
+ */
+export function visibleText(el: Element | null | undefined): string {
+  if (!el) return '';
+  try {
+    const hides = Array.from(el.querySelectorAll('[style], [hidden]')).some(hiddenByOwnMarkup);
+    if (!hides) return text(el);
+    const clone = el.cloneNode(true) as Element;
+    for (const n of Array.from(clone.querySelectorAll('[style], [hidden]'))) if (hiddenByOwnMarkup(n)) n.remove();
+    return text(clone);
+  } catch {
+    return text(el);
+  }
+}
+
 /**
  * Every match of the FIRST selector in the list that matches anything.
  *
