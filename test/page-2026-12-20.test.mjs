@@ -147,7 +147,7 @@ test('12-20: a region holding only Google\'s skeleton has no answer, and its pla
     assert.equal(p.answerStatus, 'not loaded');
     assert.equal(p.sourceUrl, undefined);
   }
-  assert.equal(diagnostics.parserVersion, '1.5.3');
+  assert.equal(diagnostics.parserVersion, '1.5.4');
 });
 
 test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {
@@ -340,6 +340,48 @@ test('12-20: the conversation\'s header comes out alone, never with an answer dr
   assert.equal(aiOverview.text, plain.text);
   assert.equal(aiOverview.status, 'rendered');
   assert.equal(aiOverview.sources.length, plain.sources.length);
+});
+
+test('12-20: a code block in an answer keeps its code, not its label, caution line or copy button', () => {
+  // As drawn under "How to make an LLMs.txt file?" on the 07:10 and 10:27 captures.
+  const CODE = '# Example Company\n&gt; Example Company provides cloud-based analytics tools for software teams.';
+  const BLOCK =
+    '<div data-bfc="" class="WYczDe"><div class="BpxUDf aiModeUiCodeBlock__Container"><div>' +
+    '<div class="rq1a2" data-animation-atomic="true"><div class="a2TNg"><div class="GlO4G">markdown</div></div>' +
+    `<div class="PGvq2d" dir="ltr"><pre><code>${CODE}</code></pre></div></div>` +
+    '<div class="iMHp6c" data-animation-atomic="true"><div class="ZIumpf">Use code with caution.</div>' +
+    '<div class="YHsVn"><span><div><button class="FTsWP RmjGdc IsqrXb" aria-label="Copy code text to clipboard.">' +
+    '<span class="I36Cje" aria-hidden="true"></span></button><div class="ypuoue"></div></div></span>' +
+    '<div data-xid="" class="tHaXU eksFZe" aria-hidden="false"><div class="LGKDTe BQmez" aria-hidden="true">' +
+    '<div class="Xg7lfd"></div><div class="xYn6Gf">Copy code text to clipboard.</div></div></div></div></div>' +
+    '</div></div></div>';
+  const open = (withCode) => {
+    const doc = load();
+    for (const t of toggles(doc)) {
+      t.setAttribute('aria-expanded', 'true');
+      const region = regionOf(doc, t);
+      region.innerHTML = LOADED;
+      if (withCode) region.querySelector('[data-xid="VpUvz"]').insertAdjacentHTML('beforeend', BLOCK);
+    }
+    return doc;
+  };
+  const plain = read(open(false)).paa;
+  const doc = open(true);
+  const coded = read(doc).paa;
+  for (let i = 0; i < coded.length; i++) {
+    const a = coded[i].answer;
+    assert.ok(a.includes('# Example Company'), `"${coded[i].question}" lost its code`);
+    assert.ok(a.includes('> Example Company provides cloud-based analytics tools for software teams.'));
+    for (const ui of ['markdown#', 'Use code with caution', 'Copy code text to clipboard']) {
+      assert.ok(!a.includes(ui), `"${coded[i].question}" carries Google's "${ui}"`);
+    }
+    // Nothing else moves: the answer is the plain one with the code in it.
+    assert.equal(a.replace(/# Example Company.*software teams\./s, ''), plain[i].answer);
+    assert.equal(coded[i].answerStatus, 'answered');
+    assert.equal(coded[i].sourceDomain, 'forbes.com');
+  }
+  // Read from a copy: the page keeps the block whole.
+  assert.equal(doc.querySelectorAll('button[aria-label="Copy code text to clipboard."]').length, QUESTIONS.length);
 });
 
 test('12-20: answers drawn with the overview\'s own label do not turn a reply in the slot into an overview', () => {

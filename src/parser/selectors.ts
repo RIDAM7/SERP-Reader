@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.3';
+export const PARSER_VERSION = '1.5.4';
 
 /**
  * Where to scan. First match wins.
@@ -293,8 +293,22 @@ export const AI_LABELS = [
   'mark > [data-skip-highlighting]',
 ];
 
+/*
+ * A code block in an AI answer keeps its code and nothing else, from 1.5.4.
+ * On the 2026-12-20 captures (07:10 and 10:27, "How to make an LLMs.txt
+ * file?") the block, div.aiModeUiCodeBlock__Container, draws above the code
+ * its language ("markdown", read glued to the code's first line) and under
+ * it "Use code with caution." and a copy button whose hidden tooltip reads
+ * "Copy code text to clipboard.". All three sit in divs beside the one that
+ * holds the <pre>, which nothing here can match.
+ */
+export const AI_CODE_CHROME = [
+  '[class~="aiModeUiCodeBlock__Container"] > div > div:not(:has(pre))',
+  '[class~="aiModeUiCodeBlock__Container"] > div > div > div:not(:has(pre))',
+];
+
 /** What is in an AI answer but not its words: Google's controls and labels. */
-export const AI_NOT_TEXT = [...AI_CHROME, ...AI_LABELS];
+export const AI_NOT_TEXT = [...AI_CHROME, ...AI_LABELS, ...AI_CODE_CHROME];
 
 export const FEATURED_SNIPPET = [
   'div.xpdopen',
