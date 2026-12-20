@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.2';
+export const PARSER_VERSION = '1.5.3';
 
 /**
  * Where to scan. First match wins.
@@ -257,13 +257,18 @@ export const AI_CHROME = [
 /*
  * Google's labels around an AI answer, for screen readers and the AI Mode
  * conversation it is drawn in, read as its text until 1.5.2: never its words.
- * Measured on 87 stored pages (the fixtures, 2026-12-17, 2026-12-20 and the
- * two live 12-20 captures), each of these matched only the label beside it:
+ * Measured on 88 stored pages (the fixtures, 2026-12-17, 2026-12-20 and the
+ * three live 12-20 captures), each of these matched only the label beside it:
  *
  *   jsname wEmGkc                 the conversation's h1, "AI Mode Conversation"
- *                                 (69 pages)
+ *                                 (70 pages)
  *   jsname DN6end                 the asker's turn: "You said: <query>" and
- *                                 the query again (69 pages)
+ *                                 the query again (70 pages)
+ *   the h1's own parent           the conversation's header, the two above
+ *                                 and its controls: from 2026-12-20 10:10 a
+ *                                 "Back" button too. Never one holding an
+ *                                 answer (data-subtree aimc), so a header
+ *                                 drawn beside the answer costs no words
  *   h3[data-ignore-copy]          "AI Mode replied:" before each answer, or
  *                                 "AI Mode reply for <query>"; Google leaves
  *                                 it out of copied text too. The 2026-10
@@ -282,6 +287,7 @@ export const AI_CHROME = [
 export const AI_LABELS = [
   '[jsname="wEmGkc"]',
   '[jsname="DN6end"]',
+  ':has(> [jsname="wEmGkc"]):not(:has([data-subtree="aimc"]))',
   'h3[data-ignore-copy]',
   '[data-subtree="aimc"] > div > h3',
   'mark > [data-skip-highlighting]',

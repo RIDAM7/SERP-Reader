@@ -147,7 +147,7 @@ test('12-20: a region holding only Google\'s skeleton has no answer, and its pla
     assert.equal(p.answerStatus, 'not loaded');
     assert.equal(p.sourceUrl, undefined);
   }
-  assert.equal(diagnostics.parserVersion, '1.5.2');
+  assert.equal(diagnostics.parserVersion, '1.5.3');
 });
 
 test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {
@@ -269,13 +269,16 @@ test('12-20: an answer\'s text stops where Google\'s bar under it starts', () =>
 });
 
 test('12-20: Google\'s labels around an answer are not its text, and the words it highlights are', () => {
-  // As on the live 12-20 page: the conversation's h1 and the asker's turn above the overview, "AI Mode replied:"
-  // over each answer (already in LOADED), and screen-reader marks around the words Google highlights.
+  // As on the live 12-20 page at 10:10: the conversation's header above the overview (a Back button, its h1, the
+  // asker's turn), "AI Mode replied:" over each answer (already in LOADED), and screen-reader marks around the
+  // words Google highlights.
   const HEADER =
+    '<div class="zZpxe"><div style="display:contents"><div class="VzmYyc" data-overlay="">' +
+    '<button class="HX1saf" aria-label="Back" type="button"><span class="WnB8Mc">Back</span></button></div></div>' +
     '<div jsname="wEmGkc" class="kRj4Sb"><h1 class="bNg8Rb">AI Mode Conversation</h1></div>' +
     '<div jsname="DN6end" class="Tbs9td"><div class="L4dlbc"><div jsname="mftmNd" class="uXz5We">' +
     '<span aria-level="2" role="heading"><span class="V8fWH">You said: llms txt</span>' +
-    '<span jsname="bBnnxd" aria-hidden="true">llms txt</span></span></div></div></div>';
+    '<span jsname="bBnnxd" aria-hidden="true">llms txt</span></span></div></div></div></div>';
   const LEAD = 'GEO (Generative Engine Optimization)';
   const marker = (s) => `<span class="iMqumd lrmywc" data-skip-highlighting=""> [Highlight ${s}] </span>`;
   const open = (labelled) => {
@@ -322,8 +325,21 @@ test('12-20: Google\'s labels around an answer are not its text, and the words i
   }
   // Read from a copy: the page keeps every label.
   assert.ok(doc.querySelector('[jsname="wEmGkc"] h1') && doc.querySelector('[jsname="DN6end"]'));
+  assert.ok(doc.querySelector('button[aria-label="Back"]'));
   assert.equal(doc.querySelectorAll('h3[data-ignore-copy]').length, QUESTIONS.length + 1, 'one over the overview, one over each answer');
   assert.equal(doc.querySelectorAll('mark > [data-skip-highlighting]').length, 2 * QUESTIONS.length);
+});
+
+test('12-20: the conversation\'s header comes out alone, never with an answer drawn beside it', () => {
+  const plain = read(load()).aiOverview;
+  const doc = load();
+  // The h1 put straight into the overview's turn: its parent there holds the answer, which must stay.
+  const turn = doc.querySelector('div[data-subtree="aimc"]').parentElement;
+  turn.insertAdjacentHTML('afterbegin', '<div jsname="wEmGkc" class="kRj4Sb"><h1 class="bNg8Rb">AI Mode Conversation</h1></div>');
+  const { aiOverview } = read(doc);
+  assert.equal(aiOverview.text, plain.text);
+  assert.equal(aiOverview.status, 'rendered');
+  assert.equal(aiOverview.sources.length, plain.sources.length);
 });
 
 test('12-20: answers drawn with the overview\'s own label do not turn a reply in the slot into an overview', () => {
