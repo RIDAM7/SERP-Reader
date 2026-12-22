@@ -15,7 +15,7 @@ import { parsePAA } from '../parser/paa';
 import { nextItem, progress, type Queue } from '../queue/queue';
 import { getQueue, getSettings, onQueueChange, openNext, takePending, updateItem } from '../queue/store';
 import { mountFloatingButton, type FloatingUI } from './floating-ui';
-import { pageSettled } from './settle';
+import { pageLoaded, pageSettled } from './settle';
 import type { ContentRequest, ContentResponse } from '../types/messages';
 import type { SerpData } from '../types/serp';
 
@@ -29,43 +29,75 @@ const ASKED = {
 
 const seconds = (ms: number) => Math.round(ms / 1000);
 
+/** How the wait for Google's page to load came out; see settle.ts, pageLoaded. */
+type PageLoad = Awaited<ReturnType<typeof pageLoaded>>;
+
+/** How the warning starts when it never did: shortfalls() looks for it. */
+const STILL_LOADING = "Google's page was still loading";
+
+/** Wait for Google's page to finish loading, saying so: until then its buttons do nothing. */
+const googleLoaded = (onProgress?: (status: string) => void): Promise<PageLoad> =>
+  pageLoaded(document, {
+    onWait: (ms) => onProgress?.(`Google's page is still loading (${seconds(ms)} s). A slow connection or VPN does this.`),
+  });
+
 /**
  * Read this page: open the overview's sources, then, when asked, each People
  * Also Ask answer, then parse. What the clicks came to and the markup cannot
  * say goes into the record's warnings.
+ *
+ * Nothing is clicked before the page has loaded. One that never does is still
+ * clicked, in case only a picture is holding it up, with a shorter wait.
  */
 async function collect(opts: {
   expandPaa?: boolean;
   includeRawHtml?: boolean;
   onProgress?: (status: string) => void;
+  /** The wait for the page, when the caller has done it already. */
+  page?: PageLoad;
 }): Promise<SerpData> {
   const asked = googleInterstitial(document);
   if (asked) throw new Error(ASKED[asked]);
   const notes: string[] = [];
 
+  const page = opts.page ?? (await googleLoaded(opts.onProgress));
+  if (!page.loaded) notes.push(`${STILL_LOADING} after ${seconds(page.waitedMs)} s: its buttons may not have worked yet`);
+  const takeMs = page.loaded ? 45000 : 10000;
+
   // From 2026-12-20 the overview draws three source cards until "Show all" is clicked; see parser/aiOverview.ts.
   opts.onProgress?.("Opening the overview's sources…");
-  const sources = await openAllSources(document);
-  if (sources.state === 'not taken') {
-    notes.push(`AI Overview: "Show all" was clicked and did not open, so ${sources.after} source cards were read`);
-  }
+  const sources = await openAllSources(document, { takeMs });
 
+  const missing: { question: string; note: string }[] = [];
   if (opts.expandPaa) {
     // One question at a time, each waited for until its answer is in; see parser/paa.ts.
     await expandPAA(document, location.href, {
+      takeMs,
       onProgress: (n, of) => opts.onProgress?.(`Question ${n} of ${of}: waiting for its answer…`),
       onAnswer: (o) => {
-        if (o.state === 'not loaded') notes.push(`People Also Ask "${o.question}": no answer after ${seconds(o.waitedMs)} s`);
+        const after = `after ${seconds(o.waitedMs)} s`;
+        if (o.ignored) missing.push({ question: o.question, note: `clicked, and Google had not opened it ${after}` });
+        else if (o.state === 'not loaded') missing.push({ question: o.question, note: `no answer ${after}` });
         else if (o.state === 'unavailable') notes.push(`People Also Ask "${o.question}": Google said it can't generate an answer right now`);
         else if (o.unfinished) notes.push(`People Also Ask "${o.question}": still being written after ${seconds(o.waitedMs)} s, read as it stood`);
       },
-      onGiveUp: (left) => notes.push(`People Also Ask: two answers in a row never loaded, so ${left} more were left closed`),
+      onGiveUp: (left) => notes.push(`People Also Ask: Google's page stopped answering, so ${left} more were left closed`),
     });
   }
-  return collectSerp(document, location.href, {
+  const data = collectSerp(document, location.href, {
     includeRawHtml: opts.includeRawHtml !== false,
     notes,
   });
+  // Said of the page as it was read: Google acts late on a click it held, and what had come by now is not missing.
+  if (sources.state === 'not taken' && data.aiOverview?.showAll === 'closed') {
+    data.diagnostics.warnings.push(`AI Overview: "Show all" was clicked and did not open, so ${data.aiOverview.sources.length} source cards were read`);
+  }
+  for (const { question, note } of missing) {
+    if (!data.paa.some((p) => p.question === question && p.expanded)) {
+      data.diagnostics.warnings.push(`People Also Ask "${question}": ${note}`);
+    }
+  }
+  return data;
 }
 
 /** Store the capture, and tick off this search in the queue if it is there. */
@@ -141,10 +173,11 @@ chrome.runtime.onMessage.addListener((msg: ContentRequest, _sender, sendResponse
 /* -------------------------------------------------------------- floating UI */
 
 /** Read this page, the way the person's settings say, and store it. */
-async function capture(ui: FloatingUI): Promise<SerpData | null> {
+async function capture(ui: FloatingUI, page?: PageLoad): Promise<SerpData | null> {
   const settings = await getSettings();
   const data = await collect({
     ...settings,
+    page,
     onProgress: (status) => ui.setStatus(status, 'busy'),
   });
   if (data.organicResults.length === 0) {
@@ -167,7 +200,12 @@ function shortfalls(d: SerpData, expandPaa: boolean): string[] {
   // Its "Show all" never opened: the sources are the first three cards.
   if (d.aiOverview?.showAll === 'closed') out.push(`AI Overview sources not opened (${d.aiOverview.sources.length} read)`);
   // Asked to open the answers, and not one came: 2026-12-20's capture, which stored none.
-  if (expandPaa && d.paa.length && !d.paa.some((p) => p.expanded)) out.push('People Also Ask answers did not load');
+  const answered = d.paa.some((p) => p.expanded);
+  if (expandPaa && d.paa.length && !answered) out.push('People Also Ask answers did not load');
+  // Its scripts never came, and nothing opened: an overview may be missing too, so this one counts by itself.
+  if (d.diagnostics.warnings.some((w) => w.startsWith(STILL_LOADING)) && !answered && d.aiOverview?.showAll !== 'opened') {
+    out.unshift(`${STILL_LOADING}, so check the connection or VPN`);
+  }
   return out;
 }
 
@@ -182,10 +220,12 @@ async function captureQueued(ui: FloatingUI): Promise<void> {
   if (!pending) return;
   ui.setBusy(true);
   try {
+    // Loaded first: the overview and the answers are Google's scripts' work, and a page without them only looks settled.
+    const page = await googleLoaded((status) => ui.setStatus(status, 'busy'));
     ui.setStatus('Waiting for the page to finish…', 'busy');
     await pageSettled(document);
     const { expandPaa } = await getSettings();
-    const data = await capture(ui);
+    const data = await capture(ui, page);
     const short = data ? shortfalls(data, expandPaa) : [];
     if (!data) await updateItem(pending.url, { status: 'failed', note: 'no organic results', at: new Date().toISOString() });
     else if (short.length) {
@@ -207,7 +247,9 @@ if (onSerp()) {
     onCollect: async () => {
       ui.setStatus('Reading page…', 'busy');
       try {
-        await capture(ui);
+        const data = await capture(ui);
+        const short = data ? shortfalls(data, (await getSettings()).expandPaa) : [];
+        if (data && short.length) ui.setStatus(`${summary(data)} · ${short.join('; ')} · press Collect again`, 'error');
       } catch (err) {
         ui.setStatus(err instanceof Error ? err.message : 'Collection failed', 'error');
       }

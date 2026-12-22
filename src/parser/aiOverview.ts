@@ -288,7 +288,7 @@ function cardCount(doc: Document): number {
  *   opened        clicked, and more cards came
  *   no more       clicked, the control opened, no card was added: every card
  *                 was drawn already, as on 2026-12-17
- *   not taken     clicked, and the control never opened
+ *   not taken     clicked, and the control had not opened when the wait ended
  */
 export interface SourcesOutcome {
   state: 'none' | 'already open' | 'opened' | 'no more' | 'not taken';
@@ -305,13 +305,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * click, and parseAIOverview reads the cards on the page: the 12-20 capture
  * holds 2.4 sources an overview against 7.8 on 12-17. Done when the card count
  * has grown and held still for `quietMs`; a control that opens with no card
- * added is given `graceMs` to add one; nothing waits past `timeoutMs`. Runs
+ * added is given `graceMs` to add one; nothing waits past `timeoutMs`. Those
+ * run from the control opening, not from the click: Google holds a click made
+ * before its scripts have loaded (content/settle.ts, pageLoaded), and that is
+ * waited for up to `takeMs`. Runs
  * after the overview has finished writing (content/settle.ts), and clicks
  * nothing else.
  */
 export async function openAllSources(
   doc: Document,
-  { delayMs = 300, quietMs = 1000, graceMs = 4000, timeoutMs = 10000 } = {},
+  { delayMs = 300, quietMs = 1000, graceMs = 4000, timeoutMs = 10000, takeMs = 45000 } = {},
 ): Promise<SourcesOutcome> {
   const container = bestContainer(doc);
   const control = container ? showAllControl(container) : null;
@@ -329,6 +332,7 @@ export async function openAllSources(
   await sleep(delayMs);
   let last = before;
   let since = clicked;
+  let openedAt: number | undefined;
   for (;;) {
     const now = Date.now();
     const n = cardCount(doc);
@@ -339,8 +343,13 @@ export async function openAllSources(
     const current = bestContainer(doc);
     const open = ((current && showAllControl(current)) ?? control).getAttribute('aria-expanded') === 'true';
     if (n > before && now - since >= quietMs) return { state: 'opened', before, after: n };
-    if (open && n === before && now - clicked >= graceMs) return { state: 'no more', before, after: n };
-    if (now - clicked >= timeoutMs) return { state: n > before ? 'opened' : open ? 'no more' : 'not taken', before, after: n };
+    if (openedAt === undefined && (open || n > before)) openedAt = now;
+    if (openedAt === undefined) {
+      if (now - clicked >= takeMs) return { state: 'not taken', before, after: n };
+    } else {
+      if (open && n === before && now - openedAt >= graceMs) return { state: 'no more', before, after: n };
+      if (now - openedAt >= timeoutMs) return { state: n > before ? 'opened' : 'no more', before, after: n };
+    }
     await sleep(250);
   }
 }

@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.6';
+export const PARSER_VERSION = '1.5.7';
 
 /**
  * Where to scan. First match wins.

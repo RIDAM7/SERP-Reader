@@ -112,7 +112,7 @@ test('12-20: a Show all that opens with no card added, or never opens, is said a
   });
 
   const ignored = load();
-  assert.deepEqual(await openAllSources(ignored, { delayMs: 0, graceMs: 100, timeoutMs: 400 }), {
+  assert.deepEqual(await openAllSources(ignored, { delayMs: 0, graceMs: 100, timeoutMs: 400, takeMs: 400 }), {
     state: 'not taken',
     before: 3,
     after: 3,
@@ -147,7 +147,7 @@ test('12-20: a region holding only Google\'s skeleton has no answer, and its pla
     assert.equal(p.answerStatus, 'not loaded');
     assert.equal(p.sourceUrl, undefined);
   }
-  assert.equal(diagnostics.parserVersion, '1.5.6');
+  assert.equal(diagnostics.parserVersion, '1.5.7');
 });
 
 test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {
@@ -192,11 +192,12 @@ test('12-20: an answer Google refuses is unavailable, one that never comes is no
   const doc = load();
   const ts = toggles(doc);
   const clicks = recordClicks(doc);
-  // Google: the first question shows "Can't generate an AI overview right now"; the others never load.
+  // Google: the first question shows "Can't generate an AI overview right now"; the others open and never load.
   doc.addEventListener('click', (e) => {
     const t = e.target;
-    if (t !== ts[0]) return;
+    if (!ts.includes(t)) return;
     t.setAttribute('aria-expanded', 'true');
+    if (t !== ts[0]) return;
     const region = regionOf(doc, t);
     region.querySelector('[role="progressbar"]').remove();
     region.querySelector('span[jsname="L1sC6e"]').removeAttribute('style');

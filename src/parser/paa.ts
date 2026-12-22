@@ -191,11 +191,24 @@ export interface PAAOutcome {
   state: PAAAnswerStatus;
   /** Answered, but Google was still writing it when the wait ran out: captured as it stood. */
   unfinished?: boolean;
+  /** Clicked, and the question never opened: Google's page was not acting on clicks. */
+  ignored?: boolean;
   waitedMs: number;
 }
 
+/** Has Google acted on the click? A toggle that carries no aria-expanded cannot say, and counts as open. */
+const openNow = (t: Element): boolean => (t.getAttribute('aria-expanded') ?? 'true') === 'true';
+
 /**
- * The pause, then up to `timeoutMs` more for the answer to finish.
+ * Up to `takeMs` for the question to open, then up to `timeoutMs` more for
+ * the answer to finish.
+ *
+ * Two waits, because they are two things. Google holds a click made before its
+ * scripts have loaded and acts on it when they do (content/settle.ts,
+ * pageLoaded), so a question still closed is not an answer that failed: on
+ * 2026-12-22 the one clock ran out on both, 31 s after a click Google acted on
+ * six seconds later. It is never clicked again meanwhile, since two held
+ * clicks open it and close it.
  *
  * An AI answer is written after the click, so the first text to appear is not
  * the answer yet. Finished means an answer with no "Generating" bar or
@@ -208,11 +221,13 @@ async function awaitAnswer(
   delayMs: number,
   quietMs: number,
   timeoutMs: number,
+  takeMs: number,
 ): Promise<Omit<PAAOutcome, 'question'>> {
   const started = Date.now();
   await sleep(delayMs);
   let seen = '';
   let since = Date.now();
+  let openedAt: number | undefined;
   for (;;) {
     const region = answerRegion(toggle);
     const answer = answerText(region);
@@ -225,7 +240,10 @@ async function awaitAnswer(
       since = now;
     }
     if (state !== 'not loaded' && !busy && now - since >= quietMs) return { state, waitedMs: now - started };
-    if (now - started >= delayMs + timeoutMs) {
+    if (openedAt === undefined && (openNow(toggle) || state !== 'not loaded')) openedAt = now;
+    if (openedAt === undefined) {
+      if (now - started >= takeMs) return { state, ignored: true, waitedMs: now - started };
+    } else if (now - openedAt >= timeoutMs) {
       return state === 'answered' && busy
         ? { state, unfinished: true, waitedMs: now - started }
         : { state, waitedMs: now - started };
@@ -243,7 +261,9 @@ async function awaitAnswer(
  * and the next is opened only once this one's answer is in, Google has said it
  * has none, or `timeoutMs` has passed. Two questions in a row with nothing
  * after the full wait stop the pass: Google is not answering this page, and
- * the rest would cost the same wait for the same nothing. Google adds
+ * the rest would cost the same wait for the same nothing. One question that
+ * never opened in `takeMs` stops it too: the page is not acting on clicks, and
+ * more of them would only be held as well. Google adds
  * questions below the ones opened; those are read, not opened. Returns the
  * re-parsed list; on any failure it returns what it has rather than throwing,
  * because a partial expansion is still more than none.
@@ -256,6 +276,7 @@ export async function expandPAA(
     max?: number;
     timeoutMs?: number;
     quietMs?: number;
+    takeMs?: number;
     onProgress?: (n: number, of: number) => void;
     onAnswer?: (outcome: PAAOutcome) => void;
     /** The pass stopped early, with `left` questions not opened. */
@@ -266,6 +287,7 @@ export async function expandPAA(
   const max = opts.max ?? 10;
   const timeout = opts.timeoutMs ?? 30000;
   const quiet = opts.quietMs ?? 1500;
+  const take = opts.takeMs ?? 45000;
 
   const toggles = new Map<HTMLElement, string>();
   for (const c of pickAll(doc, PAA.containers)) {
@@ -286,11 +308,11 @@ export async function expandPAA(
     } catch {
       continue;
     }
-    const outcome = await awaitAnswer(toggle, delay, quiet, timeout);
+    const outcome = await awaitAnswer(toggle, delay, quiet, timeout, take);
     opts.onAnswer?.({ question: toggles.get(toggle) ?? '', ...outcome });
     nothing = outcome.state === 'not loaded' ? nothing + 1 : 0;
-    if (nothing >= 2 && i + 1 < todo.length) {
-      opts.onGiveUp?.(todo.length - i - 1);
+    if (nothing >= 2 || outcome.ignored) {
+      if (i + 1 < todo.length) opts.onGiveUp?.(todo.length - i - 1);
       break;
     }
   }
