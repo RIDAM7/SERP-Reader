@@ -6,8 +6,8 @@
  * matches, so an empty list means "none detected", never "not checked".
  */
 import type { FeaturedSnippet, SerpFeature } from '../types/serp';
-import { FEATURED_SNIPPET, FEATURE_MARKERS } from './selectors';
-import { cleanUrl, domainOf, isGoogleInternal, pick, pickAll, text } from './utils';
+import { FEATURED_SNIPPET, FEATURE_MARKERS, LOCAL_PACK_NOT_INSIDE } from './selectors';
+import { cleanUrl, closestAny, domainOf, isGoogleInternal, pick, pickAll, text } from './utils';
 
 /**
  * A marker only counts if the thing it marks actually has content.
@@ -31,7 +31,8 @@ function hasContent(el: Element): boolean {
 export function detectFeatures(doc: Document): SerpFeature[] {
   const found: SerpFeature[] = [];
   for (const [feature, selectors] of Object.entries(FEATURE_MARKERS)) {
-    const matches = pickAll(doc, selectors);
+    let matches = pickAll(doc, selectors);
+    if (feature === 'local_pack') matches = matches.filter((m) => !closestAny(m, LOCAL_PACK_NOT_INSIDE));
     if (matches.some(hasContent)) found.push(feature as SerpFeature);
   }
   return found;
