@@ -157,6 +157,35 @@ test('a local pack is detected and does not pollute organic', () => {
   assert.ok(!d.organicResults.some((r) => r.domain.includes('maps.google')));
 });
 
+/*
+ * The map of one place, cut from two real pages of 2026-11 on which parser
+ * 1.5.5 and earlier reported a pack and Google showed none: the map in a
+ * business's right-hand knowledge panel ("plastic surgeon atlanta ga", 11-23)
+ * and the map of a street address ("nursing school indianapolis in", 11-15).
+ */
+const PANEL_MAP = `<div id="rhs"><div id="media_result_group" class="H8O85d"><div class="wDYxhc"><div class="luib"><div class="luibr"><div class="kno-fb-ctx">
+  <div class="dg4MBd"><a href="/maps/place/x"><div class="lu-fs q1MG4e mNsIhb" id="lu_map" style="width: 223px; height: 80px;">
+  <img src="//www.google.com/maps/vt/data=x" alt="Map of Wright A. Jones" class="YQ4gaf" height="80" width="223"></div></a></div></div></div></div></div></div></div>`;
+const ADDRESS_MAP = `<div class="MjjYud"><div class="A6K0A"><div class="Ww4FFb"><div class="vk_c"><div class="dirs"><div class="lu_map_section">
+  <a href="/maps/place/y"><div class="QPDhae TlfAte fMnWhd ef0Hld qY5EDd" id="lu_map"><div class="sjBi9c uhHOwf BYbUcd" style="height:338px;width:650px">
+  <img alt="Map of Nursing School, Barnhill Dr, Indianapolis, IN 46202" src="//www.google.com/maps/vt/data=y"></div></div></a></div></div></div></div></div></div>`;
+
+test('the map of one place is not a local pack: a knowledge panel, a street address', () => {
+  const page = serpHtml({ organic: manyResults(3) });
+  const panel = collect(page.replace('</body>', () => `${PANEL_MAP}</body>`));
+  const address = collect(page.replace('<div id="rso">', () => `<div id="rso">${ADDRESS_MAP}`));
+  for (const d of [panel, address]) {
+    assert.ok(!d.serpFeatures.includes('local_pack'));
+    assert.equal(d.diagnostics.localPack, 'not detected');
+    assert.equal(d.organicResults.length, 3);
+  }
+});
+
+test('a local pack beside a knowledge panel with its own map is still detected', () => {
+  const d = collect(serpHtml({ organic: manyResults(3), localPack: true }).replace('</body>', () => `${PANEL_MAP}</body>`));
+  assert.ok(d.serpFeatures.includes('local_pack'));
+});
+
 test('missing features are absent, never invented', () => {
   const d = collect(serpHtml({ organic: manyResults(3) }));
   assert.equal(d.aiOverview, undefined);

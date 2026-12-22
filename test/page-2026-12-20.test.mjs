@@ -147,7 +147,7 @@ test('12-20: a region holding only Google\'s skeleton has no answer, and its pla
     assert.equal(p.answerStatus, 'not loaded');
     assert.equal(p.sourceUrl, undefined);
   }
-  assert.equal(diagnostics.parserVersion, '1.5.5');
+  assert.equal(diagnostics.parserVersion, '1.5.6');
 });
 
 test('12-20: each question is opened in turn, and the next only once its answer is in', async () => {

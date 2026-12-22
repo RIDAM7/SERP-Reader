@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.5';
+export const PARSER_VERSION = '1.5.6';
 
 /**
  * Where to scan. First match wins.
@@ -325,8 +325,8 @@ export const RELATED_SEARCHES = {
 export const PEOPLE_ALSO_SEARCH_FOR = ['div.s75CSd', 'div[data-hveid] g-inline-list a'];
 
 /*
- * The map pack. Google redrew it between 2026-12-20 and 2026-12-22: the first
- * four selectors found 3 to 4 elements on each of the seven local searches of
+ * The map pack. Google redrew it between 2026-12-20 and 2026-12-22: the four
+ * selectors of the day found 3 to 4 elements on each of the seven local searches of
  * 12-17 and 12-20 and none on 12-22, with the pack still on all seven pages.
  *
  *   lcl-place-tile   one per listing from 12-22 (3 or 4 a pack, sponsored ones
@@ -336,15 +336,20 @@ export const PEOPLE_ALSO_SEARCH_FOR = ['div.s75CSd', 'div[data-hveid] g-inline-l
  *                    should outlast the next redraw of the tiles
  *
  * On the 20 pages of 12-22 both match the pack and nothing else: the business
- * cards an AI answer draws (name, rating, town) carry neither. The old four
+ * cards an AI answer draws (name, rating, town) carry neither. The old ones
  * stay, for re-reads and because Google still served the old pack to some
  * searches on 12-22.
+ *
+ * All but #lu_map, out from 1.5.6: it is the map of one place, in a business's
+ * knowledge panel or over a street address, and never the pack's. Of the 1,837
+ * pages stored to 2026-12-22, 451 have a pack and #lu_map is on none of those
+ * packs; on 46 others it was the only match, and the reader reported a pack
+ * that was not there.
  */
 export const LOCAL_PACK = [
   'div[data-rc_ludocids]',
   'div.rllt__details',
   'div[jscontroller="J7Ku5b"]',
-  '#lu_map',
   '[data-ssid="lcl-place-tile"]',
   '#rcnt a[href*="udm=local"][href*="lsack="]',
 ];
