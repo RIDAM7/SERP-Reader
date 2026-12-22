@@ -106,7 +106,7 @@ exports as its own CSV.
 **Export all** writes five files:
 
 ```
-serps-YYYY-MM-DD.json            everything, raw HTML omitted
+serps-YYYY-MM-DD.json            everything, raw HTML snapshots included
 organic_results-YYYY-MM-DD.csv   one row per result
 paa-YYYY-MM-DD.csv               one row per question
 ai_citations-YYYY-MM-DD.csv      one row per cited source, site_name last
@@ -170,7 +170,7 @@ src/
                  captures a page the queue opened once it settles
   queue/         the search queue: the list (queue.ts) and its state and the
                  remembered settings in chrome.storage (store.ts)
-  background/    service worker — the ONLY thing that touches storage
+  background/    service worker — the ONLY thing that writes storage
   storage/       IndexedDB, and the export builders
   popup/ history/ UI
 ```
@@ -181,6 +181,10 @@ Three decisions worth knowing:
 origin, so its IndexedDB would belong to Google — captures would scatter across
 whichever Google domain was open and vanish when site data is cleared. The
 content script parses and hands the record over; the worker stores it.
+Export is the one reader outside the worker: the history page and popup are
+extension pages, so they open the same database and read it one record at a
+time. A whole batch sent as one message stops at Chrome's 64 MiB per-message
+cap, and a 50-search batch with snapshots is past it.
 
 **Every selector is in `selectors.ts`.** Google reshuffles class names without
 notice. When extraction breaks, that is the only file to edit.

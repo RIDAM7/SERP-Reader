@@ -3,10 +3,11 @@
  *
  * Renders from the summaries store, so listing hundreds of captures never
  * loads a snapshot. The full record is fetched only when a row is opened.
+ * Export reads storage directly, one record at a time — see storage/exportAll.
  */
 import type { BackgroundResponse } from '../types/messages';
 import type { SerpData, SerpSummary } from '../types/serp';
-import { aiCitationsCsv, featuresCsv, organicCsv, paaCsv, serpsJson } from '../storage/export';
+import { exportAll } from '../storage/exportAll';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -135,16 +136,21 @@ $('viewer-json').addEventListener('click', () => {
   download(`serp-${openRecord.metadata.query.replace(/\W+/g, '-').slice(0, 40) || openRecord.id}.json`, JSON.stringify(openRecord, null, 2));
 });
 
-$('export').addEventListener('click', async () => {
-  const res = await send({ type: 'GET_ALL' });
-  if (!res.ok || res.type !== 'GET_ALL' || !res.serps.length) return;
-  const stamp = new Date().toISOString().slice(0, 10);
-  // true: snapshots are why this export can be re-parsed after a parser fix.
-  download(`serps-${stamp}.json`, serpsJson(res.serps, true));
-  download(`organic_results-${stamp}.csv`, organicCsv(res.serps), 'text/csv');
-  download(`paa-${stamp}.csv`, paaCsv(res.serps), 'text/csv');
-  download(`ai_citations-${stamp}.csv`, aiCitationsCsv(res.serps), 'text/csv');
-  download(`serp_features-${stamp}.csv`, featuresCsv(res.serps), 'text/csv');
+const exportBtn = $<HTMLButtonElement>('export');
+exportBtn.addEventListener('click', async () => {
+  const label = exportBtn.textContent;
+  exportBtn.disabled = true;
+  try {
+    const n = await exportAll((done) => {
+      exportBtn.textContent = `Exporting… ${done}/${summaries.length}`;
+    });
+    if (!n) alert('Nothing collected yet.');
+  } catch (err) {
+    alert(`Export failed: ${err instanceof Error ? err.message : String(err)}\n\nYour captures are untouched.`);
+  } finally {
+    exportBtn.textContent = label;
+    exportBtn.disabled = false;
+  }
 });
 
 $('clear').addEventListener('click', async () => {

@@ -3,13 +3,13 @@
  *
  * Deliberately thin: no parsing here, because the popup cannot see the SERP —
  * it lives in the extension's own document. Everything it shows came from one
- * of the two message round-trips below.
+ * of the two message round-trips below, except Export, which reads storage
+ * itself (see storage/exportAll).
  */
 import type { BackgroundResponse, ContentResponse } from '../types/messages';
 import { nextItem, parseQueue, progress, retryable, type Queue } from '../queue/queue';
 import { getQueue, getSettings, onQueueChange, openNext, setQueue, setSettings } from '../queue/store';
-import { aiCitationsCsv, featuresCsv, organicCsv, paaCsv, serpsJson } from '../storage/export';
-import type { SerpData } from '../types/serp';
+import { exportAll } from '../storage/exportAll';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -65,15 +65,6 @@ async function toContent(msg: unknown): Promise<ContentResponse> {
      */
     throw new Error('No SERP reader on this tab. Open a Google results page, then reload it once.');
   }
-}
-
-function download(filename: string, content: string, type = 'application/json') {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 async function refresh() {
@@ -161,24 +152,16 @@ els.history.addEventListener('click', () => {
 
 els.exportAll.addEventListener('click', async () => {
   say('Building export…', 'busy');
-  const res = await toBackground({ type: 'GET_ALL' });
-  if (!res.ok || res.type !== 'GET_ALL') {
-    say('Could not read stored captures.', 'error');
-    return;
+  els.exportAll.disabled = true;
+  try {
+    const n = await exportAll((done) => say(`Building export… ${done} read`, 'busy'));
+    if (!n) say('Nothing collected yet.', 'error');
+    else say(`Exported ${n} capture(s) — 1 JSON + 4 CSVs.`, 'ok');
+  } catch (err) {
+    say(`Could not export: ${err instanceof Error ? err.message : String(err)}`, 'error');
+  } finally {
+    els.exportAll.disabled = false;
   }
-  const serps: SerpData[] = res.serps;
-  if (!serps.length) {
-    say('Nothing collected yet.', 'error');
-    return;
-  }
-  const stamp = new Date().toISOString().slice(0, 10);
-  // true: snapshots are why this export can be re-parsed after a parser fix.
-  download(`serps-${stamp}.json`, serpsJson(serps, true));
-  download(`organic_results-${stamp}.csv`, organicCsv(serps), 'text/csv');
-  download(`paa-${stamp}.csv`, paaCsv(serps), 'text/csv');
-  download(`ai_citations-${stamp}.csv`, aiCitationsCsv(serps), 'text/csv');
-  download(`serp_features-${stamp}.csv`, featuresCsv(serps), 'text/csv');
-  say(`Exported ${serps.length} capture(s) — 1 JSON + 4 CSVs.`, 'ok');
 });
 
 /* ------------------------------------------------------------- settings */

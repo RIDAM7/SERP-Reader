@@ -16,6 +16,8 @@
  */
 import type { SerpData, SerpSummary } from '../types/serp';
 
+// Names and version are the on-disk contract with every capture already
+// stored. Changing any of them orphans those records.
 const DB_NAME = 'serp-reader';
 const DB_VERSION = 1;
 const SERPS = 'serps';
@@ -98,8 +100,38 @@ export async function listSummaries(): Promise<SerpSummary[]> {
   return all.sort((a, b) => b.collectedAt.localeCompare(a.collectedAt));
 }
 
-export function getAllSerps(): Promise<SerpData[]> {
-  return tx(SERPS, 'readonly', (t) => asPromise(t.objectStore(SERPS).getAll() as IDBRequest<SerpData[]>));
+/**
+ * Every stored record, one at a time, in key order — the order getAll returns.
+ *
+ * This is what Export reads, from the history page or popup directly rather
+ * than through the service worker. A whole batch sent as one message hit
+ * Chrome's 64 MiB per-message limit at 50 searches with snapshots; read here it
+ * never crosses a message at all, and only one record is in memory at a time.
+ *
+ * Read-only: keys in one transaction, then each record in its own, so the
+ * caller can take as long as it likes between records without the transaction
+ * committing under it. A record deleted mid-export is skipped. One connection,
+ * closed at the end, so an open history tab never holds the database open.
+ */
+export async function* iterateSerps(): AsyncGenerator<SerpData> {
+  const db = await open();
+  try {
+    const read = <T>(fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
+      new Promise((resolve, reject) => {
+        const t = db.transaction(SERPS, 'readonly');
+        const req = fn(t.objectStore(SERPS));
+        t.oncomplete = () => resolve(req.result);
+        t.onerror = () => reject(t.error ?? req.error);
+        t.onabort = () => reject(t.error ?? req.error);
+      });
+    const keys = await read((s) => s.getAllKeys());
+    for (const key of keys) {
+      const record = await read((s) => s.get(key) as IDBRequest<SerpData | undefined>);
+      if (record) yield record;
+    }
+  } finally {
+    db.close();
+  }
 }
 
 export function deleteSerp(id: string): Promise<void> {

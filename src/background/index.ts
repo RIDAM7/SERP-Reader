@@ -1,15 +1,21 @@
 /**
- * Service worker: the only thing that touches storage.
+ * Service worker: the only thing that writes storage.
  *
  * Everything else asks. That keeps every capture in one IndexedDB owned by the
  * extension, rather than scattered across whichever google.* origin happened to
  * be open — which is what would happen if the content script stored its own.
  *
+ * One exception, for reading: Export runs in the history page or popup and
+ * reads the same database itself (storage/exportAll). Those are extension
+ * pages, so it is the same IndexedDB. The whole batch used to come back here as
+ * one GET_ALL reply, and past 64 MiB Chrome refuses to deliver a message — so
+ * no message here carries more than one record.
+ *
  * MV3 service workers are killed when idle, so this holds no state between
  * messages. Each handler opens the database, does its work and returns.
  */
 import type { BackgroundRequest, BackgroundResponse } from '../types/messages';
-import { clearAll, count, deleteSerp, getAllSerps, getSerp, listSummaries, saveSerp } from '../storage/db';
+import { clearAll, count, deleteSerp, getSerp, listSummaries, saveSerp } from '../storage/db';
 
 async function handle(msg: BackgroundRequest): Promise<BackgroundResponse> {
   switch (msg.type) {
@@ -19,8 +25,6 @@ async function handle(msg: BackgroundRequest): Promise<BackgroundResponse> {
       return { ok: true, type: 'LIST', summaries: await listSummaries() };
     case 'GET':
       return { ok: true, type: 'GET', data: await getSerp(msg.id) };
-    case 'GET_ALL':
-      return { ok: true, type: 'GET_ALL', serps: await getAllSerps() };
     case 'DELETE':
       await deleteSerp(msg.id);
       return { ok: true, type: 'DELETE' };
