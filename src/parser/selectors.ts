@@ -12,7 +12,7 @@
  * validation in organic.ts is what stops the noisy fallbacks producing junk.
  */
 
-export const PARSER_VERSION = '1.5.7';
+export const PARSER_VERSION = '1.5.8';
 
 /**
  * Where to scan. First match wins.
@@ -357,12 +357,30 @@ export const LOCAL_PACK = [
 /** A business card inside an AI Overview or a People Also Ask answer is that answer's, never the pack. */
 export const LOCAL_PACK_NOT_INSIDE = [...AI_OVERVIEW.containers, ...AI_OVERVIEW.notInside, '[data-subtree="aimc"]'];
 
+/*
+ * The hotel box: dates, three hotels with a price and a rating, a map and
+ * "More hotels". Google draws it where a local search has the map pack, and it
+ * carries none of the pack's markers, so parser 1.5.7 reported nothing on both
+ * hotel searches of 2026-12-23. Every hotel in it, "More hotels" and the map
+ * link to /travel/search, and the row of hotels is labelled "Hotel suggestions"
+ * (in English, as hl=en). Neither is on any page stored before that day.
+ */
+export const HOTEL_PACK = ['a[href*="/travel/search?"]', '[aria-label="Hotel suggestions"]'];
+
+/**
+ * Nor is it the box when the link is in one hotel's own panel beside the results:
+ * "1,930 Google reviews" and "View 3 more" go to /travel/search too, on "seo hotel
+ * website" of 2026-12-23, which has no box.
+ */
+export const HOTEL_PACK_NOT_INSIDE = [...LOCAL_PACK_NOT_INSIDE, '#rhs'];
+
 /** Feature detection: first selector that matches marks the feature present. */
 export const FEATURE_MARKERS: Record<string, string[]> = {
   ai_overview: AI_OVERVIEW.containers,
   featured_snippet: FEATURED_SNIPPET,
   people_also_ask: PAA.containers,
   local_pack: LOCAL_PACK,
+  hotel_pack: HOTEL_PACK,
   video_carousel: ['div[data-vurl]', 'g-scrolling-carousel video-voyager', 'div.RzdJxc'],
   news: ['g-section-with-header div.SoaBEf', 'div[data-news-cluster-id]'],
   top_stories: ['div[aria-label="Top stories" i]', 'g-section-with-header h2'],

@@ -11,6 +11,8 @@ export type SerpFeature =
   | 'featured_snippet'
   | 'people_also_ask'
   | 'local_pack'
+  /** Google's hotel box, drawn in the map pack's place on a hotel search. */
+  | 'hotel_pack'
   | 'video_carousel'
   | 'news'
   | 'top_stories'

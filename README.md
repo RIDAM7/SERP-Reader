@@ -91,7 +91,7 @@ itself, so reloading it, or visiting the same search later, does not.
 | **AI Overview** | Heading, text, bullets, and **cited sources in order** (one per source card, with its domain and the site name it shows), and a `status` saying what filled the slot: `rendered`, `ai_mode_reply`, `unavailable`, or `writing` when Google was still writing it (parser 1.4.2; capture that search again) |
 | **Featured snippet** | Text and source |
 | **Related searches** | And "people also search for" |
-| **SERP features** | 17 detected: AI Overview, featured snippet, PAA, local pack, video, news, top stories, images, shopping, discussions, Twitter/X, Reddit, knowledge panel, related searches, people also search for, sitelinks, ads |
+| **SERP features** | 18 detected: AI Overview, featured snippet, PAA, local pack, hotel box, video, news, top stories, images, shopping, discussions, Twitter/X, Reddit, knowledge panel, related searches, people also search for, sitelinks, ads |
 | **Metadata** | Query, Google domain, `gl`, `hl`, `uule`, `num`, `pws`, device, timestamp, counts |
 | **Raw HTML** | A trimmed snapshot of the results column, so a future parser can re-read this capture. Up to 10 MB (1.5 MB before parser 1.4.1, which pages with opened PAA answers passed); a longer one is cut, ends with a `<!-- truncated at N bytes -->` marker, and the capture's warnings and the panel say so |
 

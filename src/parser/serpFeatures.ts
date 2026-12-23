@@ -6,7 +6,7 @@
  * matches, so an empty list means "none detected", never "not checked".
  */
 import type { FeaturedSnippet, SerpFeature } from '../types/serp';
-import { FEATURED_SNIPPET, FEATURE_MARKERS, LOCAL_PACK_NOT_INSIDE } from './selectors';
+import { FEATURED_SNIPPET, FEATURE_MARKERS, HOTEL_PACK_NOT_INSIDE, LOCAL_PACK_NOT_INSIDE } from './selectors';
 import { cleanUrl, closestAny, domainOf, isGoogleInternal, pick, pickAll, text } from './utils';
 
 /**
@@ -28,11 +28,15 @@ function hasContent(el: Element): boolean {
   return text(el).length >= 10;
 }
 
+/** Where a feature's marker belongs to something else on the page. */
+const NOT_INSIDE: Record<string, string[]> = { local_pack: LOCAL_PACK_NOT_INSIDE, hotel_pack: HOTEL_PACK_NOT_INSIDE };
+
 export function detectFeatures(doc: Document): SerpFeature[] {
   const found: SerpFeature[] = [];
   for (const [feature, selectors] of Object.entries(FEATURE_MARKERS)) {
     let matches = pickAll(doc, selectors);
-    if (feature === 'local_pack') matches = matches.filter((m) => !closestAny(m, LOCAL_PACK_NOT_INSIDE));
+    const notInside = NOT_INSIDE[feature];
+    if (notInside) matches = matches.filter((m) => !closestAny(m, notInside));
     if (matches.some(hasContent)) found.push(feature as SerpFeature);
   }
   return found;

@@ -411,10 +411,19 @@ const GOOGLE_UI_HOSTS = [
   /(^|[.])googleusercontent[.]com$/i,
 ];
 
+/**
+ * search.google.com is a publisher (Search Console, the Rich Results Test), all
+ * but /local/: that is where the cards of a hotel carousel lead. Parser 1.5.7
+ * counted 14 hotels in Machakos as results 11 to 24 of "seo hotel website" on
+ * 2026-12-23.
+ */
+const GOOGLE_UI_PATH = /^search[.]google[.][a-z.]+[/]local[/]/i;
+
 export function isGoogleInternal(url: string): boolean {
   try {
-    const h = new URL(url).hostname;
-    return GOOGLE_UI_HOSTS.some((re) => re.test(h));
+    const u = new URL(url);
+    const h = u.hostname;
+    return GOOGLE_UI_HOSTS.some((re) => re.test(h)) || GOOGLE_UI_PATH.test(h + u.pathname);
   } catch {
     return true;
   }
